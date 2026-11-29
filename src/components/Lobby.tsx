@@ -1,19 +1,23 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Chat from './Chat'
 import { PALETTE, PLAYERS_MAX, PLAYERS_MIN, ROOM_MODES, ROOM_SIZES } from '../lib/roomProtocol'
 import type { ClientMsg, RoomSnapshot } from '../lib/roomProtocol'
+import { decodeSeed } from '../lib/seed'
 
 interface Props {
   room: RoomSnapshot
   meId: string
   send: (m: ClientMsg) => void
-  onStart: () => void
+  /** Empieza la partida; con `seed`, juega el nonograma de esa semilla (no cuenta para el ranking) */
+  onStart: (seed?: string) => void
   starting: boolean
   onLeave: () => void
+  /** Semilla que el anfitrión ya quiere tener cargada (viene de un récord del ranking) */
+  initialSeed?: string | null
 }
 
 /** Lobby de la sala: el host configura modo y tamaño, cada uno elige su color, y el chat queda a la derecha. */
-export default function Lobby({ room, meId, send, onStart, starting, onLeave }: Props) {
+export default function Lobby({ room, meId, send, onStart, starting, onLeave, initialSeed }: Props) {
   const isHost = room.hostId === meId
   const me = room.players.find((p) => p.id === meId)
   const taken = new Set(room.players.filter((p) => p.id !== meId).map((p) => p.color))
@@ -28,6 +32,23 @@ export default function Lobby({ room, meId, send, onStart, starting, onLeave }: 
     }
   }
   const mode = ROOM_MODES.find((m) => m.id === room.config.mode)
+
+  // Semilla opcional (solo el anfitrión): en vez de un nonograma aleatorio, se juega el de esa semilla
+  const [seedText, setSeedText] = useState(initialSeed ?? '')
+  const seed = useMemo(() => (seedText.trim() ? decodeSeed(seedText) : null), [seedText])
+  const sizeOk = !!seed && (ROOM_SIZES as readonly number[]).includes(seed.size)
+  const seedError = !seedText.trim()
+    ? null
+    : !seed
+      ? 'Esa semilla no es válida. Pegala completa, tal como te la pasaron.'
+      : !sizeOk
+        ? `Esa semilla es de ${seed.size}×${seed.size}. En cooperativo se juega en ${ROOM_SIZES.join(', ')}.`
+        : null
+  // Con una semilla cargada, el tamaño de la sala pasa a ser el de la semilla
+  useEffect(() => {
+    if (isHost && seed && sizeOk && seed.size !== room.config.size) send({ t: 'config', config: { size: seed.size } })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost, seed?.size, sizeOk, room.config.size])
 
   return (
     <main className="stage">
@@ -51,10 +72,26 @@ export default function Lobby({ room, meId, send, onStart, starting, onLeave }: 
           </label>
           <label className="field">
             <span>Tamaño del nonograma</span>
-            <select className="input" disabled={!isHost} value={room.config.size} onChange={(e) => send({ t: 'config', config: { size: Number(e.target.value) } })}>
+            <select className="input" disabled={!isHost || (!!seed && sizeOk)} value={room.config.size} onChange={(e) => send({ t: 'config', config: { size: Number(e.target.value) } })}>
               {ROOM_SIZES.map((s) => <option key={s} value={s}>{s}×{s}</option>)}
             </select>
           </label>
+          {isHost && (
+            <label className="field">
+              <span>Semilla (opcional)</span>
+              <input
+                className="input seed-input"
+                value={seedText}
+                placeholder="Pegá una semilla (NZ1-…)"
+                onChange={(e) => setSeedText(e.target.value)}
+                aria-label="Semilla del nonograma"
+              />
+              {seedError && <span className="err small" role="alert">{seedError}</span>}
+              {seed && sizeOk && <span className="muted small">Se va a jugar el nonograma de esa semilla ({seed.size}×{seed.size}). No cuenta para el ranking.</span>}
+              {!seedText.trim() && <span className="muted small">Si la dejás vacía se genera un nonograma aleatorio.</span>}
+            </label>
+          )}
+          <p className="muted small rk-flag">🏆 Las partidas con nonograma aleatorio de 2 a 4 jugadores (de 5×5 a 30×30) entran al ranking cooperativo.</p>
           <label className="field">
             <span>Jugadores (máximo)</span>
             <select className="input" disabled={!isHost} value={room.config.maxPlayers} onChange={(e) => send({ t: 'config', config: { maxPlayers: Number(e.target.value) } })}>
@@ -95,7 +132,7 @@ export default function Lobby({ room, meId, send, onStart, starting, onLeave }: 
 
           <div className="lobby-actions">
             {isHost ? (
-              <button className="btn primary" disabled={starting} onClick={onStart}>
+              <button className="btn primary" disabled={starting || (!!seedText.trim() && !(seed && sizeOk))} onClick={() => onStart(seed && sizeOk ? seedText.replace(/\s+/g, '') : undefined)}>
                 {starting ? 'Preparando nonograma…' : 'Iniciar partida'}
               </button>
             ) : (

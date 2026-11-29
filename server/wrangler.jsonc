@@ -3,8 +3,9 @@
 	"main": "src/index.js",
 	"compatibility_date": "2025-06-01",
 	// Una sala = un Durable Object (con almacenamiento SQLite, que entra en el plan gratis)
-	"durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+	"durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "RANKING", "class_name": "Ranking" }] },
+	// v2: el ranking (un único Durable Object con las listas de mejores tiempos)
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Ranking"] }],
 	// Llama directo al Worker de Gaming Zone (mismo nombre que en su wrangler.jsonc)
 	"services": [{ "binding": "AUTH", "service": "gaming-zone-api" }],
 	"vars": {

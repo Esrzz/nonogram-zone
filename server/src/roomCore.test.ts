@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { RoomCore } from './roomCore'
 import type { Out } from './roomCore'
 import { gridClues } from '../../src/lib/nonogram'
+import { encodeSeed } from '../../src/lib/seed'
+import { COUNTDOWN_MS } from '../../src/lib/roomProtocol'
 
 const sol5 = '1010000100111111000110001' // 5×5
 const mk = () => {
@@ -11,10 +13,12 @@ const mk = () => {
   return r
 }
 const cells = (outs: Out[]) => outs.filter((o) => o.msg.t === 'cells').flatMap((o) => (o.msg as { c: number[][] }).c)
-const start = (r: RoomCore, size = 5, sol = sol5) => {
+/** La partida empieza con una cuenta regresiva: acá se arranca "hace un rato" para que ya se pueda pintar */
+const start = (r: RoomCore, size = 5, sol = sol5, random = false) => {
   r.handle('a', { t: 'config', config: { size } })
-  return r.handle('a', { t: 'start', solution: sol })
+  return r.handle('a', { t: 'start', solution: sol, random }, Date.now() - COUNTDOWN_MS - 1000)
 }
+const ones = Array.from(sol5, Number).flatMap((v, i) => (v === 1 ? [i] : []))
 
 describe('RoomCore', () => {
   it('asigna colores distintos y respeta el máximo de jugadores', () => {
@@ -124,6 +128,96 @@ describe('RoomCore', () => {
     expect(r2.d.players.find((p) => p.id === 'b')?.connected).toBe(false)
     expect(r2.join('b', 'Beto').ok).toBe(true)
     expect(r2.connectedCount).toBe(2)
+  })
+
+  it('la partida empieza con cuenta regresiva: antes de que termine no se puede pintar ni tachar', () => {
+    const r = mk()
+    r.handle('a', { t: 'config', config: { size: 5 } })
+    r.handle('a', { t: 'start', solution: sol5 }, 10_000)
+    expect(r.d.game!.startedAt).toBe(10_000 + COUNTDOWN_MS)
+    expect(r.handle('a', { t: 'paint', c: [[0, 1]] }, 10_000 + COUNTDOWN_MS - 1)).toEqual([])
+    expect(r.handle('a', { t: 'strike', k: 'r0:0', m: true, a: false }, 10_001)).toEqual([])
+    expect(cells(r.handle('a', { t: 'paint', c: [[0, 1]] }, 10_000 + COUNTDOWN_MS))).toEqual([[0, 1, 1]])
+  })
+
+  it('tachar pistas se comparte con todos y queda guardado en la partida', () => {
+    const r = mk()
+    start(r)
+    const out = r.handle('a', { t: 'strike', k: 'r0:1', m: true, a: false })
+    expect(out).toEqual([{ to: null, msg: { t: 'strike', k: 'r0:1', m: true, a: false } }])
+    expect(r.snapshot().game!.manual).toEqual(['r0:1'])
+    expect(r.handle('b', { t: 'strike', k: 'r0:1', m: true, a: false })).toEqual([]) // sin cambios
+    r.handle('b', { t: 'strike', k: 'r0:1', m: false, a: true }) // el otro la destacha
+    expect(r.snapshot().game!.manual).toEqual([])
+    expect(r.snapshot().game!.autoOff).toEqual(['r0:1'])
+    r.handle('a', { t: 'strike', k: 'r0:1', m: false, a: false })
+    expect(r.snapshot().game!.autoOff).toEqual([])
+    // pistas que no existen, o mensajes mal formados, se ignoran
+    for (const k of ['r0:2', 'r9:0', 'x0:0', 'c0:-1', 'r0:', 5, null]) {
+      expect(r.handle('a', { t: 'strike', k: k as string, m: true, a: false })).toEqual([])
+    }
+    expect(r.handle('a', { t: 'strike', k: 'r0:0', m: 1 as unknown as boolean, a: false })).toEqual([])
+  })
+
+  it('marca el último trazo de cada jugador y se lo avisa a todos', () => {
+    const r = mk()
+    start(r)
+    const lasts = (outs: Out[]) => outs.filter((o) => o.msg.t === 'last').map((o) => o.msg)
+    expect(lasts(r.handle('a', { t: 'paint', c: [[0, 1], [2, 1]], s: 7 }))).toEqual([{ t: 'last', by: 1, s: 7, add: [0, 2] }])
+    expect(lasts(r.handle('a', { t: 'paint', c: [[10, 1]], s: 7 }))).toEqual([{ t: 'last', by: 1, s: 7, add: [10] }]) // mismo trazo
+    expect(r.snapshot().game!.last['1']).toEqual({ s: 7, c: [0, 2, 10] })
+    r.handle('a', { t: 'paint', c: [[11, 1]], s: 8 }) // un trazo nuevo reemplaza al anterior
+    expect(r.snapshot().game!.last['1']).toEqual({ s: 8, c: [11] })
+    r.handle('b', { t: 'paint', c: [[12, 1]], s: 1 })
+    expect(r.snapshot().game!.last['2']).toEqual({ s: 1, c: [12] })
+    expect(r.snapshot().game!.last['1'].c).toEqual([11]) // el de Ana no se toca
+    expect(lasts(r.handle('a', { t: 'paint', c: [[11, 1]], s: 8 }))).toEqual([]) // sin cambios, nada que marcar
+    r.handle('a', { t: 'paint', c: [[13, 1]] }) // un cliente sin número de trazo: cada envío cuenta como uno nuevo
+    expect(r.snapshot().game!.last['1']).toEqual({ s: 9, c: [13] })
+  })
+
+  it('ranking cooperativo: entra solo con semilla aleatoria y 2 o más jugadores, y se retira una vez', () => {
+    const r = mk()
+    start(r, 5, sol5, true)
+    expect(r.snapshot().game!.ranked).toBe(true)
+    r.handle('a', { t: 'paint', c: ones.map((i) => [i, 1] as [number, number]) }, r.d.game!.startedAt + 60_000)
+    expect(r.d.phase).toBe('done')
+    const rec = r.takeRecord()
+    expect(rec).toMatchObject({ t: 60_000, size: 5, players: [{ id: 'a', name: 'Ana' }, { id: 'b', name: 'Beto' }] })
+    expect(rec!.seed).toBe(encodeSeed(Array.from(sol5, Number), 5))
+    expect(r.takeRecord()).toBeNull()
+  })
+
+  it('ranking cooperativo: no entra si la semilla no es aleatoria, si juega uno solo o si el tiempo no es creíble', () => {
+    const play = (r: RoomCore, ms: number) => r.handle('a', { t: 'paint', c: ones.map((i) => [i, 1] as [number, number]) }, r.d.game!.startedAt + ms)
+    const pegada = mk()
+    start(pegada, 5, sol5, false)
+    expect(pegada.snapshot().game!.ranked).toBe(false)
+    play(pegada, 60_000)
+    expect(pegada.takeRecord()).toBeNull()
+
+    const solo = RoomCore.create('ABCDE', { id: 'a', name: 'Ana' })
+    solo.join('a', 'Ana')
+    start(solo, 5, sol5, true)
+    expect(solo.snapshot().game!.ranked).toBe(false)
+
+    const rapida = mk()
+    start(rapida, 5, sol5, true)
+    play(rapida, 100)
+    expect(rapida.takeRecord()).toBeNull()
+
+    const grande = mk() // 40×40 no tiene ranking
+    const sol40 = '1'.repeat(1600)
+    start(grande, 40, sol40, true)
+    expect(grande.snapshot().game!.ranked).toBe(false)
+  })
+
+  it('abre salas guardadas antes de que existieran las pistas compartidas', () => {
+    const r = mk()
+    start(r)
+    const old = JSON.parse(JSON.stringify(r.toJSON()))
+    for (const k of ['manual', 'autoOff', 'last', 'ranked', 'seed', 'team']) delete old.game[k]
+    expect(new RoomCore(old).snapshot(1).game).toMatchObject({ manual: [], autoOff: [], last: {}, ranked: false })
   })
 
   it('volver al lobby limpia la partida; la sala se guarda y se restaura', () => {

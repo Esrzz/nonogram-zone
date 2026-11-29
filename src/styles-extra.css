@@ -1,0 +1,90 @@
+/* Estilos de lo nuevo: ranking, perfil desplegable y buscador, cuenta regresiva y contorno del último trazo. */
+
+/* ---------- Header: buscador de perfiles y perfil desplegable ---------- */
+.psearch { position: relative; }
+.psearch-input { width: 170px; }
+.psearch-list {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 250px; margin: 0; padding: 6px; list-style: none;
+  display: grid; gap: 2px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--bg2), 0.98);
+  box-shadow: 0 24px 50px -20px #000;
+}
+.psearch-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; color: var(--text); cursor: default; }
+.psearch-item:hover { background: rgba(var(--c1), 0.18); }
+.psearch-empty { padding: 8px; font-size: 0.88rem; }
+.profile-wrap { position: relative; }
+.profile-btn { background: none; border: 0; color: inherit; cursor: pointer; padding: 4px 8px; border-radius: 12px; }
+.profile-btn:hover, .profile-btn[aria-expanded='true'] { background: rgba(var(--c1), 0.16); }
+.profile-caret { color: var(--muted); font-size: 0.8rem; }
+.profile-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 190px; padding: 6px; display: grid;
+  border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--bg2), 0.98); box-shadow: 0 24px 50px -20px #000;
+}
+.profile-item { padding: 9px 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font: 600 0.95rem var(--display); text-align: left; cursor: pointer; }
+.profile-item:hover { background: rgba(var(--c1), 0.22); }
+[data-theme='dark'] .psearch-list, [data-theme='dark'] .profile-menu { background: #000; border-color: #fff; box-shadow: none; }
+[data-theme='dark'] .profile-item:hover, [data-theme='dark'] .psearch-item:hover { background: #262626; }
+
+/* ---------- Ranking ---------- */
+.rk-modal { width: min(740px, 100%); height: min(780px, calc(calc(100 * var(--vh)) - 40px)); }
+.rk-filters { display: grid; gap: 10px; padding: 16px 24px 12px; border-bottom: 1px solid var(--line); }
+.rk-line { display: flex; align-items: center; gap: 10px; }
+.rk-modes { flex: 1; }
+.rk-players { width: auto; flex: none; }
+.rk-sizes { grid-template-columns: repeat(6, 1fr); }
+.rk-mock { color: var(--warn); }
+.rk-body { padding: 14px 24px 20px; scrollbar-width: thin; scrollbar-color: rgba(var(--c4), 0.35) transparent; }
+.rk-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rk-row {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: 'pos who time' '. meta actions';
+  align-items: center; gap: 6px 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--c1), 0.06);
+}
+.rk-row.top1 { border-color: rgba(var(--warn-rgb), 0.7); background: rgba(var(--warn-rgb), 0.08); }
+.rk-row.top2 { border-color: rgba(255, 255, 255, 0.4); }
+.rk-row.top3 { border-color: rgba(205, 127, 50, 0.7); }
+.rk-pos { grid-area: pos; text-align: center; font: 700 1.05rem var(--display); color: var(--muted); font-variant-numeric: tabular-nums; }
+.rk-row[class*='top'] .rk-pos { font-size: 1.5rem; }
+.rk-who { grid-area: who; display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; font: 600 0.98rem var(--display); }
+.rk-player { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.rk-player .avatar { font-size: 0.7rem; }
+.rk-time { grid-area: time; font: 700 1.25rem var(--display); font-variant-numeric: tabular-nums; color: var(--orchid); white-space: nowrap; }
+.rk-meta { grid-area: meta; display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 0.8rem; color: var(--muted); }
+.rk-size { flex: none; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; font: 600 0.72rem var(--display); }
+.rk-seed { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.74rem; }
+.rk-actions { grid-area: actions; display: flex; align-items: center; gap: 12px; }
+.rk-actions .link { color: var(--orchid); font-size: 0.82rem; font-weight: 600; white-space: nowrap; }
+.rk-actions .link:hover { text-decoration: underline; }
+.rk-try { padding: 0.35rem 0.9rem; font-size: 0.85rem; white-space: nowrap; }
+.rk-empty { display: grid; justify-items: center; gap: 6px; padding: 40px 10px; text-align: center; }
+.rk-empty span { font-size: 2.2rem; }
+.rk-empty strong { font: 700 1.1rem var(--display); }
+.rk-flag, .rk-note { color: var(--cyan); }
+.rk-note { font-weight: 600; }
+[data-theme='dark'] .rk-row { background: #000; }
+[data-theme='dark'] .rk-row.top1, [data-theme='dark'] .rk-row.top2, [data-theme='dark'] .rk-row.top3 { border-color: #fff; }
+@media (max-width: 560px) {
+  .rk-row { grid-template-columns: 34px minmax(0, 1fr) auto; }
+  .rk-sizes { grid-template-columns: repeat(3, 1fr); }
+}
+
+/* ---------- Cuenta regresiva antes de resolver ---------- */
+.ng { position: relative; }
+.ng-countdown { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; border-radius: 20px; background: rgba(var(--bg2), 0.98); }
+.ng-countdown span { font: 400 clamp(4.5rem, 16vmin, 10rem) / 1 var(--title); color: var(--orchid); text-shadow: 0 0 40px rgba(var(--c2), 0.9); animation: ngcount 1s var(--ease) both; }
+.ng-countdown.go { background: transparent; pointer-events: none; }
+.ng-countdown.go span { color: var(--online); text-shadow: 0 0 40px rgba(var(--ok-rgb), 0.8); animation: nggo 0.8s var(--ease) both; }
+@keyframes ngcount { from { transform: scale(1.7); opacity: 0; } 30% { opacity: 1; } to { transform: scale(0.9); opacity: 0.9; } }
+@keyframes nggo { from { transform: scale(0.8); opacity: 1; } to { transform: scale(1.9); opacity: 0; } }
+[data-theme='dark'] .ng-countdown { background: #000; }
+[data-theme='dark'] .ng-countdown span { color: #fff; text-shadow: none; }
+[data-theme='dark'] .ng-countdown.go span { color: var(--online); }
+
+/* ---------- Último trazo de cada jugador (cooperativo) ----------
+   Contorno del color del jugador, más intenso que el relleno, para que todos vean cuál fue el último cambio. */
+.ng-cell.last {
+  outline: 3px solid var(--lc);
+  outline: 3px solid color-mix(in srgb, var(--lc) 62%, #000);
+  outline-offset: -3px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+.ng.big .ng-cell.last { outline-width: 2px; outline-offset: -2px; box-shadow: none; }
+.ng.big.tiny .ng-cell.last { outline-width: 1px; outline-offset: -1px; }

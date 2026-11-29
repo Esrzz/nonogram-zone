@@ -4,6 +4,7 @@ import GameMusic from './GameMusic'
 import NonogramBoard from './NonogramBoard'
 import { PALETTE } from '../lib/roomProtocol'
 import type { ClientMsg, RoomSnapshot } from '../lib/roomProtocol'
+import type { RoomExtras } from '../lib/roomClient'
 
 interface Props {
   room: RoomSnapshot
@@ -12,6 +13,7 @@ interface Props {
   skew: number
   send: (m: ClientMsg) => void
   register: (fn: (c: [number, number, number][]) => void) => void
+  registerExtras: (h: RoomExtras) => void
   onLeave: () => void
 }
 
@@ -21,7 +23,7 @@ const fmt = (ms: number) => {
 }
 
 /** Partida cooperativa: tablero compartido a la izquierda; jugadores, cronómetro y chat a la derecha. */
-export default function RoomGame({ room, meId, epoch, skew, send, register, onLeave }: Props) {
+export default function RoomGame({ room, meId, epoch, skew, send, register, registerExtras, onLeave }: Props) {
   const game = room.game!
   const isHost = room.hostId === meId
   const me = room.players.find((p) => p.id === meId)
@@ -48,12 +50,18 @@ export default function RoomGame({ room, meId, epoch, skew, send, register, onLe
         size={game.size}
         initialCells={initial}
         target={{ rows: game.rows, cols: game.cols }}
+        startAt={game.startedAt - skew}
         shared={{
           palette,
           me: (me?.color ?? 0) + 1,
           initialOwners: owners,
-          onPaint: (c) => send({ t: 'paint', c }),
+          initialManual: game.manual,
+          initialAutoOff: game.autoOff,
+          initialLast: game.last,
+          onPaint: (c, s) => send({ t: 'paint', c, s }),
+          onStrike: (k, m, a) => send({ t: 'strike', k, m, a }),
           register,
+          registerExtras,
         }}
       >
         {(ctx) => (
@@ -69,7 +77,8 @@ export default function RoomGame({ room, meId, epoch, skew, send, register, onLe
                   </li>
                 ))}
               </ul>
-              {done && <p className="ok" role="status">¡Lo completaron juntos en {fmt(elapsed)}!</p>}
+              {game.ranked && !done && <p className="muted small rk-flag">🏆 Esta partida cuenta para el ranking.</p>}
+              {done && <p className="ok" role="status">¡Lo completaron juntos en {fmt(elapsed)}!{game.ranked ? ' Su tiempo entró al ranking cooperativo.' : ''}</p>}
               <button className="btn ghost" onClick={ctx.undo} disabled={!ctx.canUndo || done} title="Revierte tu último cambio (no los de otros jugadores)">↶ Revertir último cambio</button>
               <div className="lobby-actions">
                 {done && isHost && <button className="btn primary" onClick={() => send({ t: 'back' })}>Volver al lobby</button>}

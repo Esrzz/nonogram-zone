@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type { BoardCtx } from './NonogramBoard'
+import type { BoardCtx, Cell } from './NonogramBoard'
 import { decodeSeed, encodeSeed } from '../lib/seed'
 
-export const SOLVE_SIZES = [5, 10, 15, 20, 25] as const
+export const SOLVE_SIZES = [5, 10, 15, 20, 25, 30] as const
 
 interface Props {
   ctx: BoardCtx
@@ -15,10 +15,16 @@ interface Props {
   onNew: (size: number) => void
   /** Juega el nonograma de una semilla pegada (ya validada) */
   onLoadSeed: (seed: string) => void
-  /** Edición fija (mensual, carrera mundial): sin "mostrar solución" ni nuevo aleatorio */
+  /** Edición fija (mensual): sin "mostrar solución" ni nuevo aleatorio */
   edition?: boolean
-  /** Se llama una vez al resolverlo (sin usar "Mostrar solución"), con el tiempo en ms */
-  onSolved?: (ms: number) => void
+  /** Hora (ms) en que termina la cuenta regresiva: ahí arranca el cronómetro */
+  startAt?: number
+  /** Este nonograma (semilla aleatoria) cuenta para el ranking */
+  ranked?: boolean
+  /** Qué pasó al anotar el tiempo en el ranking, ya redactado (se muestra al resolver) */
+  rankNote?: string | null
+  /** Se llama una vez al resolverlo (sin usar "Mostrar solución"), con el tiempo en ms y el tablero resuelto */
+  onSolved?: (ms: number, cells: Cell[]) => void
 }
 
 const fmt = (ms: number) => {
@@ -27,21 +33,21 @@ const fmt = (ms: number) => {
 }
 
 /** Panel del modo resolver: cronómetro, aviso de resuelto, mostrar solución y nuevo aleatorio. */
-export default function SolvePanel({ ctx, size, label, solution, logic, onNew, onLoadSeed, edition, onSolved }: Props) {
+export default function SolvePanel({ ctx, size, label, solution, logic, onNew, onLoadSeed, edition, startAt, ranked, rankNote, onSolved }: Props) {
   const { filled, solved } = ctx
-  const [start, setStart] = useState<number | null>(null)
+  const [start, setStart] = useState<number | null>(startAt ?? null)
   const [now, setNow] = useState(0)
   const [end, setEnd] = useState<number | null>(null)
   const [gaveUp, setGaveUp] = useState(false)
 
-  // El cronómetro arranca con la primera celda pintada y se frena al resolver o al mostrar la solución
+  // El cronómetro arranca al terminar la cuenta regresiva (o, sin ella, con la primera celda pintada) y se frena al resolver o al mostrar la solución
   useEffect(() => {
-    if (start === null && filled > 0 && !gaveUp) {
+    if (start === null && startAt === undefined && filled > 0 && !gaveUp) {
       const t = Date.now()
       setStart(t)
       setNow(t)
     }
-  }, [filled, start, gaveUp])
+  }, [filled, start, startAt, gaveUp])
   useEffect(() => {
     if (solved && end === null && !gaveUp) setEnd(Date.now())
   }, [solved, end, gaveUp])
@@ -76,7 +82,7 @@ export default function SolvePanel({ ctx, size, label, solution, logic, onNew, o
   useEffect(() => {
     if (end === null || gaveUp || reported.current) return
     reported.current = true
-    onSolved?.(Math.max(0, end - (start ?? end)))
+    onSolved?.(Math.max(0, end - (start ?? end)), ctx.cells)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [end, gaveUp])
 
@@ -89,10 +95,12 @@ export default function SolvePanel({ ctx, size, label, solution, logic, onNew, o
         {label} · {size}×{size} · {logic ? 'se resuelve por lógica' : 'requiere probar y descartar'}
       </p>
       <p className="timer">⏱ {fmt(elapsed)}</p>
+      {ranked && !solved && !gaveUp && <p className="muted rk-flag">🏆 Esta partida cuenta para el ranking.</p>}
       {solved && !gaveUp && (
         <div className="ng-report unique" role="status">
           <strong>✔ ¡Resuelto!</strong>
           <p>Tiempo: {fmt(elapsed)}</p>
+          {rankNote && <p className="rk-note">{rankNote}</p>}
         </div>
       )}
       {gaveUp && (

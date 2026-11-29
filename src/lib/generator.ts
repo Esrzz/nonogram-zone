@@ -131,16 +131,9 @@ export function generatePuzzle(size: number, rnd: () => number = Math.random, op
 // ---- Ediciones fijas: todos los jugadores obtienen el MISMO puzzle a partir de la semilla ----
 // ¡No cambiar blobImage / repairToLogic / densityRange sin versionar: cambiaría los puzzles ya publicados!
 
-export const MONTHLY_SIZE = 50
-export const WORLD_RACE_SIZE = 150
-export const WORLD_RACE_EDITION = 1
+export const MONTHLY_SIZE = 35
 
-/** Mensual 50×50: un puzzle por mes (mes 1–12). */
+/** Mensual 35×35: un puzzle por mes (mes 1–12). */
 export function monthlyPuzzle(year: number, month: number): Puzzle {
   return generatePuzzle(MONTHLY_SIZE, mulberry32(year * 100 + month + 0x4d4f4e))
-}
-
-/** Carrera mundial 150×150: un puzzle por edición. */
-export function worldRacePuzzle(edition = WORLD_RACE_EDITION): Puzzle {
-  return generatePuzzle(WORLD_RACE_SIZE, mulberry32(0x57524c + edition))
 }

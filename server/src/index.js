@@ -2,13 +2,21 @@
 //
 //   POST /rooms              -> crea una sala y devuelve { code } (con "Authorization: Bearer <sesión>")
 //   GET  /rooms/<CÓDIGO>/ws  -> WebSocket de la sala; el primer mensaje es { t: "hello", token }
+//   GET  /rank?kind=solo&size=10            -> top 100 de tiempos en solitario ({ entries })
+//   GET  /rank?kind=coop&players=2&size=10  -> top 100 de tiempos cooperativos
+//   POST /rank/solo/start  { seed }         -> empieza a contar el tiempo de una partida en solitario (con sesión)
+//   POST /rank/solo/finish { cells }        -> termina la partida: el servidor valida el tablero y anota el tiempo
 //   GET  /health
 //
 // Cada sala es un Durable Object (clase Room) que guarda el estado en memoria y en su almacenamiento.
+// El ranking vive en un único Durable Object (clase Ranking); las salas le mandan los tiempos cooperativos.
 // Las sesiones las valida el Worker de Gaming Zone (AUTH_API), el mismo inicio de sesión de la página.
 
 import { RoomCore } from './roomCore.ts'
+import { RankingStore } from './rankingCore.ts'
 import { CODE_ALPHABET, CODE_LEN } from '../../src/lib/roomProtocol.ts'
+import { boardKey, isCoopPlayers, isRankSize } from '../../src/lib/rankProtocol.ts'
+import { decodeSeed } from '../../src/lib/seed.ts'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -47,6 +55,25 @@ async function whoIs(env, token) {
   }
 }
 
+/** El único Durable Object del ranking */
+const ranking = (env) => env.RANKING.get(env.RANKING.idFromName('global'))
+
+/** Usuario de la sesión ("Authorization: Bearer <sesión>") o null */
+async function userOf(request, env) {
+  const m = /^Bearer (.+)$/.exec(request.headers.get('Authorization') ?? '')
+  return m ? whoIs(env, m[1]) : null
+}
+
+/** Cuerpo JSON de un POST (con un tope de tamaño) o null */
+async function bodyOf(request) {
+  try {
+    const text = await request.text()
+    return text.length <= 8192 ? JSON.parse(text) : null
+  } catch {
+    return null
+  }
+}
+
 const randomCode = () => {
   const b = crypto.getRandomValues(new Uint8Array(CODE_LEN))
   return Array.from(b, (x) => CODE_ALPHABET[x % CODE_ALPHABET.length]).join('')
@@ -72,6 +99,37 @@ export default {
         if (res.status === 204) return json({ code })
       }
       return json({ error: 'No se pudo crear la sala. Probá de nuevo.' }, 503)
+    }
+
+    // ---- Ranking ----
+    if (url.pathname.startsWith('/rank')) {
+      if (!env.RANKING) return json({ error: 'El ranking no está disponible' }, 503)
+
+      if (url.pathname === '/rank' && request.method === 'GET') {
+        const kind = url.searchParams.get('kind')
+        const size = Number(url.searchParams.get('size'))
+        const players = Number(url.searchParams.get('players') ?? 1)
+        if (!isRankSize(size) || (kind !== 'solo' && !(kind === 'coop' && isCoopPlayers(players)))) return json({ error: 'Pedido inválido' }, 400)
+        return ranking(env).fetch(`https://rank/board?key=${encodeURIComponent(boardKey(kind, size, players))}`)
+      }
+
+      if (url.pathname === '/rank/solo/start' && request.method === 'POST') {
+        const user = await userOf(request, env)
+        if (!user) return json({ error: 'Sesión inválida o vencida' }, 401)
+        const body = await bodyOf(request)
+        const d = typeof body?.seed === 'string' ? decodeSeed(body.seed) : null
+        if (!d || !isRankSize(d.size)) return json({ error: 'Esa semilla no tiene ranking' }, 400)
+        return ranking(env).fetch('https://rank/run/start', { method: 'POST', body: JSON.stringify({ user, seed: body.seed }) })
+      }
+
+      if (url.pathname === '/rank/solo/finish' && request.method === 'POST') {
+        const user = await userOf(request, env)
+        if (!user) return json({ error: 'Sesión inválida o vencida' }, 401)
+        const body = await bodyOf(request)
+        if (typeof body?.cells !== 'string') return json({ error: 'Pedido inválido' }, 400)
+        return ranking(env).fetch('https://rank/run/finish', { method: 'POST', body: JSON.stringify({ user, cells: body.cells }) })
+      }
+      return json({ error: 'No encontrado' }, 404)
     }
 
     const ws = /^\/rooms\/([A-Za-z0-9]{1,12})\/ws$/.exec(url.pathname)
@@ -110,6 +168,16 @@ export class Room {
       this.saveTimer = null
       if (this.core) this.ctx.storage.put('room', this.core.toJSON())
     }, SAVE_DELAY_MS)
+  }
+
+  /** Manda el tiempo de una partida cooperativa terminada al ranking */
+  async sendRecord(record) {
+    if (!this.env.RANKING) return
+    try {
+      await ranking(this.env).fetch('https://rank/coop', { method: 'POST', body: JSON.stringify({ record }) })
+    } catch {
+      /* el ranking no es crítico: la partida ya terminó bien */
+    }
   }
 
   send(ws, msg) {
@@ -196,6 +264,8 @@ export class Room {
 
       const outs = this.core.handle(me.id, msg)
       this.dispatch(outs)
+      const record = this.core.takeRecord()
+      if (record) this.ctx.waitUntil(this.sendRecord(record))
       this.save(outs.some((o) => o.msg.t === 'state')) // las pinceladas se guardan con retraso
     })
 
@@ -218,5 +288,35 @@ export class Room {
     if (this.sockets.size > 0) return
     this.core = null
     await this.ctx.storage.deleteAll()
+  }
+}
+
+// ---- Ranking: un solo Durable Object con todas las listas (así no hay carreras al anotar un tiempo) ----
+export class Ranking {
+  constructor(ctx) {
+    this.store = new RankingStore(ctx.storage)
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url)
+
+    if (url.pathname === '/board') return json({ entries: await this.store.board(url.searchParams.get('key') ?? '') })
+
+    const body = await request.json()
+    // Solitario: el servidor mide el tiempo desde que la página avisa que arrancó (después de la cuenta regresiva)
+    if (url.pathname === '/run/start') {
+      await this.store.startRun(body.user, body.seed, Date.now())
+      return new Response(null, { status: 204, headers: CORS })
+    }
+    if (url.pathname === '/run/finish') {
+      const r = await this.store.finishRun(body.user, body.cells, Date.now())
+      return json(r.body, r.status)
+    }
+    // Cooperativo: lo manda la sala cuando termina una partida con semilla aleatoria
+    if (url.pathname === '/coop') {
+      const r = await this.store.addCoop(body.record, Date.now())
+      return json(r.body, r.status)
+    }
+    return json({ error: 'No encontrado' }, 404)
   }
 }

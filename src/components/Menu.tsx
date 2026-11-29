@@ -3,7 +3,7 @@ interface Props {
   onCreate: () => void
   onSolve: () => void
   onMonthly: () => void
-  onWorld: () => void
+  onRanking: () => void
   monthLabel: string
   onHistory: () => void
   onMulti: () => void
@@ -11,7 +11,7 @@ interface Props {
 }
 
 /** Pantalla que aparece al elegir perfil: crear o resolver nonogramas. */
-export default function Menu({ savedCount, onCreate, onSolve, onMonthly, onWorld, monthLabel, onHistory, onMulti, solvedCount }: Props) {
+export default function Menu({ savedCount, onCreate, onSolve, onMonthly, onRanking, monthLabel, onHistory, onMulti, solvedCount }: Props) {
   return (
     <main className="stage">
       <div className="brandline">
@@ -35,19 +35,19 @@ export default function Menu({ savedCount, onCreate, onSolve, onMonthly, onWorld
           <span className="menu-icon" aria-hidden="true">▦</span>
           <strong>Resolver nonogramas</strong>
           <span className="muted">Te armamos un nonograma al azar, siempre con una única solución.</span>
-          <span className="menu-meta">5×5 hasta 25×25</span>
+          <span className="menu-meta">5×5 hasta 30×30</span>
         </button>
         <button className="menu-card" onClick={onMonthly}>
           <span className="menu-icon" aria-hidden="true">▩</span>
-          <strong>Mensual 50×50</strong>
+          <strong>Mensual 35×35</strong>
           <span className="muted">El nonograma del mes: el mismo para todos, resoluble por lógica.</span>
           <span className="menu-meta">{monthLabel}</span>
         </button>
-        <button className="menu-card" onClick={onWorld}>
-          <span className="menu-icon" aria-hidden="true">🏁</span>
-          <strong>Carrera mundial 150×150</strong>
-          <span className="muted">Un tablero gigante, igual para todos. Usá el zoom y llevá la cuenta tachando pistas.</span>
-          <span className="menu-meta">Edición 1</span>
+        <button className="menu-card" onClick={onRanking}>
+          <span className="menu-icon" aria-hidden="true">🏆</span>
+          <strong>Ranking</strong>
+          <span className="muted">Los 100 mejores tiempos de cada tamaño, en solitario y en cooperativo. Mirá una semilla y probala vos.</span>
+          <span className="menu-meta">Tiempos récord</span>
         </button>
       </div>
       <button className="btn ghost hist-btn" onClick={onHistory}>

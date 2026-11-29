@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import '@fontsource/bungee/latin-400.css'
 import './styles.css'
+import './styles-extra.css'
 import { initUiScale } from './lib/uiScale'
 
 initUiScale()

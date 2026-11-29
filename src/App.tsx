@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import AuroraBackground from './components/AuroraBackground'
 import Avatar from './components/Avatar'
 import Header from './components/Header'
@@ -7,6 +7,8 @@ import Menu from './components/Menu'
 import MultiHome from './components/MultiHome'
 import RoomScreen from './components/RoomScreen'
 import NonogramBoard from './components/NonogramBoard'
+import type { Cell } from './components/NonogramBoard'
+import RankingModal from './components/RankingModal'
 import SolvePanel from './components/SolvePanel'
 import PasswordModal from './components/PasswordModal'
 import HistoryPanel from './components/HistoryPanel'
@@ -14,12 +16,14 @@ import SettingsModal from './components/SettingsModal'
 import { useMembers } from './lib/members'
 import { pwHasPassword, pwLogin, pwStatus } from './lib/password'
 import { checkSession, consumeLoginFragment, LOGIN_ERRORS, loginUrl, readToken, sessionFromToken, storeToken } from './lib/auth'
-import { generatePuzzle, monthlyPuzzle, worldRacePuzzle, WORLD_RACE_EDITION } from './lib/generator'
+import { generatePuzzle, monthlyPuzzle } from './lib/generator'
 import type { Puzzle } from './lib/generator'
 import { gridClues } from './lib/nonogram'
-import { seedToPuzzle } from './lib/seed'
+import { encodeSeed, seedToPuzzle } from './lib/seed'
 import { createRoom } from './lib/roomClient'
-import { CODE_LEN, normalizeCode } from './lib/roomProtocol'
+import { CODE_LEN, COUNTDOWN_MS, normalizeCode } from './lib/roomProtocol'
+import { RANK_TOP, isRankSize } from './lib/rankProtocol'
+import { fmtRank, rankFinish, rankStart } from './lib/ranking'
 import { loadHistoryMerged, persistHistory } from './lib/history'
 import type { HistoryEntry, HistoryKind } from './lib/history'
 import { legacyKeys, loadSavedMerged, persistSaved, profileKey, stringToCells } from './lib/saved'
@@ -44,6 +48,10 @@ interface Playing extends Puzzle {
   label: string
   kind: HistoryKind
   edition?: boolean
+  /** Hora (ms) en que termina la cuenta regresiva: desde ahí corre el tiempo */
+  startAt: number
+  /** Nonograma aleatorio (no una semilla pegada): el tiempo entra al ranking */
+  ranked?: boolean
 }
 
 const SIZE_CREATE = 10
@@ -73,6 +81,11 @@ export default function App() {
   const [pwError, setPwError] = useState<string | null>(null)
   const [pwBusy, setPwBusy] = useState(false)
   const [pwModal, setPwModal] = useState<'create' | 'change' | null>(null)
+  // Ranking: ventana, semilla de un récord cooperativo que se quiere intentar, y qué pasó al anotar el tiempo en solitario
+  const [rankingOpen, setRankingOpen] = useState(false)
+  const [pendingSeed, setPendingSeed] = useState<string | null>(null)
+  const [rankNote, setRankNote] = useState<string | null>(null)
+  const runRef = useRef<Promise<boolean>>(Promise.resolve(false))
   const { members } = useMembers()
   const { prefs, setMusicVolume, setSfxVolume, startMusic } = useAudio()
 
@@ -212,26 +225,56 @@ export default function App() {
     setScreen('create')
   }
   // Generar tableros grandes tarda un rato: se muestra "Generando…" y se deja pintar antes de calcular
-  const start = (make: () => Puzzle, label: string, kind: HistoryKind) => {
+  // La cuenta regresiva (3, 2, 1) arranca cuando el nonograma ya está listo. `ranked`: solo los aleatorios entran al ranking.
+  const start = (make: () => Puzzle, label: string, kind: HistoryKind, ranked = false) => {
     setBusy(true)
     setTimeout(() => {
       const puzzle = make()
-      setPlaying((p) => ({ ...puzzle, n: (p?.n ?? 0) + 1, label, kind, edition: kind === 'monthly' || kind === 'world' }))
+      setPlaying((p) => ({ ...puzzle, n: (p?.n ?? 0) + 1, label, kind, edition: kind === 'monthly', startAt: Date.now() + COUNTDOWN_MS, ranked: ranked && isRankSize(puzzle.size) }))
       setScreen('solve')
       setBusy(false)
     }, 30)
   }
-  const newRandom = (size: number) => start(() => generatePuzzle(size), 'Aleatorio', 'random')
+  const newRandom = (size: number) => start(() => generatePuzzle(size), 'Aleatorio', 'random', true)
   const loadSeed = (seed: string) => start(() => seedToPuzzle(seed), 'Semilla', 'random')
+  // Volver a un nonograma en curso desde el menú: tablero nuevo, con su cuenta regresiva
+  const resumeSolve = () => {
+    setPlaying((p) => (p ? { ...p, n: p.n + 1, startAt: Date.now() + COUNTDOWN_MS } : p))
+    setScreen('solve')
+  }
   const now = new Date()
   const monthLabel = `${MONTHS[now.getMonth()]} ${now.getFullYear()}`
   const playMonthly = () => start(() => monthlyPuzzle(now.getFullYear(), now.getMonth() + 1), `Mensual · ${monthLabel}`, 'monthly')
-  const playWorld = () => start(() => worldRacePuzzle(), `Carrera mundial · edición ${WORLD_RACE_EDITION}`, 'world')
   const playSaved = (item: SavedNonogram) => {
     const solution = stringToCells(item.cells)
     const { rows, cols } = gridClues(solution, item.size, item.size)
-    setPlaying((p) => ({ size: item.size, solution, rows, cols, logic: item.logic, n: (p?.n ?? 0) + 1, label: item.name, kind: 'saved' }))
+    setPlaying((p) => ({ size: item.size, solution, rows, cols, logic: item.logic, n: (p?.n ?? 0) + 1, label: item.name, kind: 'saved', startAt: Date.now() + COUNTDOWN_MS }))
     setScreen('solve')
+  }
+
+  // Ranking en solitario: al terminar la cuenta regresiva se le avisa al servidor, que mide el tiempo él mismo
+  useEffect(() => {
+    setRankNote(null)
+    runRef.current = Promise.resolve(false)
+    if (screen !== 'solve' || !playing?.ranked || !token) return
+    const seed = encodeSeed(playing.solution, playing.size)
+    const id = setTimeout(() => {
+      runRef.current = rankStart(token, seed)
+    }, Math.max(0, playing.startAt - Date.now()))
+    return () => clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, playing?.n, playing?.startAt, token])
+  // Al resolver: se manda el tablero y el servidor lo valida y anota el tiempo oficial
+  const finishRanked = async (cells: Cell[]) => {
+    if (!token) return setRankNote('Iniciá sesión con Discord (o con la contraseña de tu perfil) para que tus tiempos entren al ranking.')
+    setRankNote('Anotando tu tiempo en el ranking…')
+    const started = await runRef.current
+    const r = started ? await rankFinish(token, cells) : null
+    setRankNote(
+      r
+        ? `🏆 Tiempo oficial: ${fmtRank(r.ms)} · ${r.rank ? `puesto #${r.rank} del top ${RANK_TOP}` : `no entró al top ${RANK_TOP}`}`
+        : 'No se pudo anotar tu tiempo en el ranking.',
+    )
   }
 
   return (
@@ -242,6 +285,7 @@ export default function App() {
           <Header
             name={profile.name}
             avatar={profile.avatar}
+            members={members}
             onSettings={() => setSettingsOpen(true)}
             player={<MusicSlot />}
             onMenu={screen === 'menu' ? undefined : () => setScreen('menu')}
@@ -258,9 +302,9 @@ export default function App() {
             <Menu
               savedCount={saved.length}
               onCreate={() => setScreen('create')}
-              onSolve={() => (playing && !playing.edition ? setScreen('solve') : newRandom(10))}
+              onSolve={() => (playing && !playing.edition ? resumeSolve() : newRandom(10))}
               onMonthly={playMonthly}
-              onWorld={playWorld}
+              onRanking={() => setRankingOpen(true)}
               monthLabel={monthLabel}
               onHistory={() => setScreen('history')}
               onMulti={() => {
@@ -294,7 +338,11 @@ export default function App() {
                 code={roomCode}
                 token={token}
                 meId={session.id}
-                onLeave={() => setRoomCode(null)}
+                initialSeed={pendingSeed}
+                onLeave={() => {
+                  setRoomCode(null)
+                  setPendingSeed(null)
+                }}
                 onDone={(size, ms) => addHistory({ label: `Cooperativo · sala ${roomCode}`, size, kind: 'coop', ms })}
               />
             ) : (
@@ -302,6 +350,8 @@ export default function App() {
                 hasSession={!!token && !!session}
                 busy={multiBusy}
                 error={multiErr}
+                pendingSeed={pendingSeed}
+                onClearSeed={() => setPendingSeed(null)}
                 onCreate={async () => {
                   if (!token) return
                   setMultiBusy(true)
@@ -330,7 +380,7 @@ export default function App() {
           {screen === 'solve' && playing && (
             <main className="stage play">
               <GameMusic />
-              <NonogramBoard key={`s${playing.n}`} size={playing.size} target={{ rows: playing.rows, cols: playing.cols }}>
+              <NonogramBoard key={`s${playing.n}`} size={playing.size} target={{ rows: playing.rows, cols: playing.cols }} startAt={playing.startAt}>
                 {(ctx) => (
                   <SolvePanel
                     ctx={ctx}
@@ -341,7 +391,13 @@ export default function App() {
                     onNew={newRandom}
                     onLoadSeed={loadSeed}
                     edition={playing.edition}
-                    onSolved={(ms) => addHistory({ label: playing.label, size: playing.size, kind: playing.kind, ms })}
+                    startAt={playing.startAt}
+                    ranked={playing.ranked && !!token}
+                    rankNote={rankNote}
+                    onSolved={(ms, cells) => {
+                      addHistory({ label: playing.label, size: playing.size, kind: playing.kind, ms })
+                      if (playing.ranked) void finishRanked(cells)
+                    }}
                   />
                 )}
               </NonogramBoard>
@@ -426,6 +482,23 @@ export default function App() {
         />
       )}
       {busy && <div className="gen-busy" role="status">Generando nonograma…</div>}
+      {rankingOpen && (
+        <RankingModal
+          members={members}
+          onClose={() => setRankingOpen(false)}
+          onPlaySolo={(seed) => {
+            setRankingOpen(false)
+            loadSeed(seed)
+          }}
+          onPlayCoop={(seed) => {
+            setRankingOpen(false)
+            setPendingSeed(seed)
+            setRoomCode(null)
+            setMultiErr(null)
+            setScreen('multi')
+          }}
+        />
+      )}
       {settingsOpen && (
         <SettingsModal
           canChangePassword={!!token}

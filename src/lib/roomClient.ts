@@ -15,6 +15,12 @@ export async function createRoom(token: string): Promise<{ code: string } | { er
   }
 }
 
+/** Avisos de la sala que no son celdas: pistas tachadas por otro jugador y su último trazo */
+export interface RoomExtras {
+  strike: (key: string, manual: boolean, autoOff: boolean) => void
+  last: (by: number, stroke: number, add: number[]) => void
+}
+
 export type Conn = 'connecting' | 'open' | 'closed'
 export interface RoomError {
   code: ServerError | 'offline'
@@ -35,6 +41,7 @@ export function useRoom(code: string, token: string) {
   const [skew, setSkew] = useState(0) // hora del servidor - hora de este equipo
   const wsRef = useRef<WebSocket | null>(null)
   const onCells = useRef<((c: [number, number, number][]) => void) | null>(null)
+  const onExtras = useRef<RoomExtras | null>(null)
 
   useEffect(() => {
     let stop = false
@@ -71,6 +78,10 @@ export function useRoom(code: string, token: string) {
           setRoom((r) => (r ? { ...r, chat: [...r.chat.filter((c) => c.id !== msg.id), msg].slice(-100) } : r))
         } else if (m.t === 'cells') {
           onCells.current?.(m.c)
+        } else if (m.t === 'strike') {
+          onExtras.current?.strike(m.k, m.m, m.a)
+        } else if (m.t === 'last') {
+          onExtras.current?.last(m.by, m.s, m.add)
         } else if (m.t === 'done') {
           setRoom((r) => (r && r.game ? { ...r, phase: 'done', game: { ...r.game, doneAt: m.doneAt } } : r))
         } else if (m.t === 'error') {
@@ -103,5 +114,9 @@ export function useRoom(code: string, token: string) {
     onCells.current = fn
   }, [])
 
-  return { room, conn, error, epoch, skew, send, registerCells }
+  const registerExtras = useCallback((h: RoomExtras) => {
+    onExtras.current = h
+  }, [])
+
+  return { room, conn, error, epoch, skew, send, registerCells, registerExtras }
 }

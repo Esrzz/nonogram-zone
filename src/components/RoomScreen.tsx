@@ -3,19 +3,22 @@ import Lobby from './Lobby'
 import RoomGame from './RoomGame'
 import { useRoom } from '../lib/roomClient'
 import { generatePuzzle } from '../lib/generator'
+import { decodeSeed } from '../lib/seed'
 
 interface Props {
   code: string
   token: string
   meId: string
   onLeave: () => void
+  /** Semilla con la que el anfitrión quiere jugar (viene de un récord del ranking): ya aparece cargada en el lobby */
+  initialSeed?: string | null
   /** Se completó el nonograma en equipo (ms) */
   onDone: (size: number, ms: number) => void
 }
 
 /** Una sala ya abierta: conexión, lobby o partida según la fase. */
-export default function RoomScreen({ code, token, meId, onLeave, onDone }: Props) {
-  const { room, conn, error, epoch, skew, send, registerCells } = useRoom(code, token)
+export default function RoomScreen({ code, token, meId, onLeave, initialSeed, onDone }: Props) {
+  const { room, conn, error, epoch, skew, send, registerCells, registerExtras } = useRoom(code, token)
   const [starting, setStarting] = useState(false)
   const reported = useRef<number | null>(null)
 
@@ -29,13 +32,16 @@ export default function RoomScreen({ code, token, meId, onLeave, onDone }: Props
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room?.phase, room?.game?.doneAt])
 
-  const start = () => {
+  /** Empieza la partida: con la semilla cargada, o con un nonograma aleatorio nuevo (solo esos cuentan para el ranking) */
+  const start = (seed?: string) => {
     if (!room) return
+    const loaded = seed ? decodeSeed(seed) : null
+    if (seed && (!loaded || loaded.size !== room.config.size)) return // el lobby ya la validó; por las dudas
     setStarting(true)
     // Se deja pintar el aviso antes de generar (en 50×50 puede tardar un momento)
     setTimeout(() => {
-      const p = generatePuzzle(room.config.size)
-      send({ t: 'start', solution: Array.from(p.solution, (v) => (v ? '1' : '0')).join('') })
+      const solution = loaded ? loaded.cells : generatePuzzle(room.config.size).solution
+      send({ t: 'start', solution: Array.from(solution, (v) => (v ? '1' : '0')).join(''), random: !loaded })
     }, 30)
   }
 
@@ -62,9 +68,9 @@ export default function RoomScreen({ code, token, meId, onLeave, onDone }: Props
       {conn !== 'open' && <div className="conn-banner" role="status">Reconectando…</div>}
       {error && <div className="conn-banner err" role="alert">{error.msg}</div>}
       {room.phase === 'lobby' || !room.game ? (
-        <Lobby room={room} meId={meId} send={send} onStart={start} starting={starting} onLeave={onLeave} />
+        <Lobby room={room} meId={meId} send={send} onStart={start} starting={starting} onLeave={onLeave} initialSeed={initialSeed} />
       ) : (
-        <RoomGame room={room} meId={meId} epoch={epoch} skew={skew} send={send} register={registerCells} onLeave={onLeave} />
+        <RoomGame room={room} meId={meId} epoch={epoch} skew={skew} send={send} register={registerCells} registerExtras={registerExtras} onLeave={onLeave} />
       )}
     </>
   )

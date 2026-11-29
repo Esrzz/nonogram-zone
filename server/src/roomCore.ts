@@ -3,10 +3,14 @@
  * El Durable Object (index.js) solo traduce sockets <-> estos métodos y guarda el estado.
  */
 import { gridClues, lineClue } from '../../src/lib/nonogram'
+import { encodeSeed } from '../../src/lib/seed'
+import { isRankSize } from '../../src/lib/rankProtocol'
+import type { RankEntry, RankPlayer } from '../../src/lib/rankProtocol'
 import {
-  CHAT_MAX, COOP_MAX_SIZE, DEFAULT_CONFIG, PALETTE, PLAYERS_MAX, PLAYERS_MIN, ROOM_SIZES,
+  CHAT_MAX, COOP_MAX_SIZE, COUNTDOWN_MS, DEFAULT_CONFIG, PALETTE, PLAYERS_MAX, PLAYERS_MIN, ROOM_SIZES,
 } from '../../src/lib/roomProtocol'
-import type { ChatMsg, ClientMsg, Phase, PlayerInfo, RoomConfig, RoomSnapshot, ServerMsg } from '../../src/lib/roomProtocol'
+import type { ChatMsg, ClientMsg, LastStroke, Phase, PlayerInfo, RoomConfig, RoomSnapshot, ServerMsg } from '../../src/lib/roomProtocol'
+import { minSoloMs } from './rankingCore'
 
 /** Un mensaje saliente: a todos (to = null) o a un jugador */
 export interface Out {
@@ -20,11 +24,21 @@ interface Game {
   cols: number[][]
   cells: number[]
   owners: number[]
+  /** Desde cuándo se puede pintar (la partida empieza con una cuenta regresiva) */
   startedAt: number
   doneAt: number | null
   /** Filas y columnas que ya coinciden con sus pistas */
   rowOk: boolean[]
   colOk: boolean[]
+  /** Pistas tachadas a mano y pistas destachadas a mano, compartidas entre todos ("r3:1" = fila 3, número 1) */
+  manual: string[]
+  autoOff: string[]
+  /** Último trazo de cada jugador, por dueño (1–8) */
+  last: Record<string, LastStroke>
+  /** La partida entra al ranking: semilla aleatoria y 2 a 4 jugadores */
+  ranked: boolean
+  seed: string
+  team: RankPlayer[]
 }
 
 export interface RoomData {
@@ -47,9 +61,21 @@ const same = (a: number[], b: number[]) => a.length === b.length && a.every((v, 
 export class RoomCore {
   d: RoomData
   private lastChat = new Map<string, number>()
+  /** Tiempo récord pendiente de mandar al ranking (se retira con takeRecord) */
+  private pending: RankEntry | null = null
 
   constructor(d: RoomData) {
     this.d = d
+    // Salas guardadas antes de que existieran estos campos
+    const g = d.game
+    if (g) {
+      g.manual ??= []
+      g.autoOff ??= []
+      g.last ??= {}
+      g.ranked ??= false
+      g.seed ??= ''
+      g.team ??= []
+    }
   }
 
   static create(code: string, host: { id: string; name: string }): RoomCore {
@@ -73,6 +99,12 @@ export class RoomCore {
   get connectedCount() {
     return this.d.players.filter((p) => p.connected).length
   }
+  /** Si la partida que acaba de terminar entra al ranking, devuelve el tiempo (una sola vez). */
+  takeRecord(): RankEntry | null {
+    const r = this.pending
+    this.pending = null
+    return r
+  }
   private player(id: string) {
     return this.d.players.find((p) => p.id === id)
   }
@@ -84,6 +116,7 @@ export class RoomCore {
         size: game.size, rows: game.rows, cols: game.cols,
         cells: game.cells.join(''), owners: game.owners.join(''),
         startedAt: game.startedAt, doneAt: game.doneAt,
+        manual: game.manual, autoOff: game.autoOff, last: game.last, ranked: game.ranked,
       },
     }
   }
@@ -144,8 +177,9 @@ export class RoomCore {
       case 'chat': return this.onChat(p, msg.text, now)
       case 'config': return this.onConfig(id, msg.config)
       case 'color': return this.onColor(p, msg.color)
-      case 'start': return this.onStart(id, msg.solution, now)
-      case 'paint': return this.onPaint(p, msg.c, now)
+      case 'start': return this.onStart(id, msg.solution, msg.random === true, now)
+      case 'paint': return this.onPaint(p, msg.c, msg.s, now)
+      case 'strike': return this.onStrike(msg.k, msg.m, msg.a, now)
       case 'back': return this.onBack(id)
       default: return []
     }
@@ -182,7 +216,7 @@ export class RoomCore {
     return [this.state()]
   }
 
-  private onStart(id: string, solution: unknown, now: number): Out[] {
+  private onStart(id: string, solution: unknown, random: boolean, now: number): Out[] {
     if (id !== this.d.hostId || this.d.phase !== 'lobby') return []
     const n = this.d.config.size
     if (typeof solution !== 'string' || solution.length !== n * n || !/^[01]+$/.test(solution) || !solution.includes('1')) {
@@ -190,9 +224,13 @@ export class RoomCore {
     }
     const cells0 = Array.from(solution, Number)
     const { rows, cols } = gridClues(cells0, n, n)
+    const team = this.d.players.map((p) => ({ id: p.id, name: p.name }))
+    // Cuenta para el ranking solo si el nonograma salió de una semilla aleatoria y son de 2 a 4 jugadores
+    const ranked = random && isRankSize(n) && team.length >= PLAYERS_MIN
     const game: Game = {
       size: n, rows, cols, cells: new Array(n * n).fill(0), owners: new Array(n * n).fill(0),
-      startedAt: now, doneAt: null, rowOk: [], colOk: [],
+      startedAt: now + COUNTDOWN_MS, doneAt: null, rowOk: [], colOk: [],
+      manual: [], autoOff: [], last: {}, ranked, seed: ranked ? encodeSeed(cells0, n) : '', team,
     }
     game.rowOk = rows.map((r) => r.length === 0)
     game.colOk = cols.map((c) => c.length === 0)
@@ -207,9 +245,10 @@ export class RoomCore {
     return same(lineClue(line), axis === 'r' ? g.rows[i] : g.cols[i])
   }
 
-  private onPaint(p: PlayerInfo, list: unknown, now: number): Out[] {
+  private onPaint(p: PlayerInfo, list: unknown, stroke: unknown, now: number): Out[] {
     const g = this.d.game
     if (this.d.phase !== 'playing' || !g || !Array.isArray(list)) return []
+    if (now < g.startedAt) return [] // todavía es la cuenta regresiva
     const changes: [number, number, number][] = []
     const refused: [number, number, number][] = []
     const rows = new Set<number>()
@@ -235,13 +274,58 @@ export class RoomCore {
     if (!changes.length) return back
     for (const r of rows) g.rowOk[r] = this.lineOk(g, 'r', r)
     for (const c of cols) g.colOk[c] = this.lineOk(g, 'c', c)
-    const out: Out[] = [{ to: null, msg: { t: 'cells', c: changes } }, ...back]
+    const out: Out[] = [{ to: null, msg: { t: 'cells', c: changes } }, ...this.markLast(g, p, stroke, changes), ...back]
     if (g.rowOk.every(Boolean) && g.colOk.every(Boolean)) {
       g.doneAt = now
       this.d.phase = 'done'
+      const ms = now - g.startedAt
+      const filled = g.rows.reduce((a, r) => a + r.reduce((x, y) => x + y, 0), 0)
+      if (g.ranked && g.team.length > 0 && ms >= minSoloMs(filled) / g.team.length) {
+        this.pending = { t: ms, seed: g.seed, size: g.size, players: g.team, at: now }
+      }
       out.push({ to: null, msg: { t: 'done', doneAt: now } }, this.state())
     }
     return out
+  }
+
+  /** Anota las celdas cambiadas como parte del último trazo del jugador (para que todos lo vean marcado). */
+  private markLast(g: Game, p: PlayerInfo, stroke: unknown, changes: [number, number, number][]): Out[] {
+    const by = p.color + 1
+    const prev = g.last[String(by)]
+    const s = Number.isInteger(stroke) && (stroke as number) >= 0 && (stroke as number) < 1e9 ? (stroke as number) : (prev ? prev.s + 1 : 0)
+    const cur = prev && prev.s === s ? prev : (g.last[String(by)] = { s, c: [] })
+    const have = new Set(cur.c)
+    const add: number[] = []
+    for (const [i] of changes) {
+      if (!have.has(i)) {
+        have.add(i)
+        add.push(i)
+      }
+    }
+    if (!add.length) return []
+    for (const i of add) cur.c.push(i)
+    return [{ to: null, msg: { t: 'last', by, s, add } }]
+  }
+
+  /** Tachar o destachar una pista: se guarda y se avisa a todos, para que la vean igual. */
+  private onStrike(k: unknown, m: unknown, a: unknown, now: number): Out[] {
+    const g = this.d.game
+    if (this.d.phase !== 'playing' || !g || now < g.startedAt) return []
+    if (typeof k !== 'string' || typeof m !== 'boolean' || typeof a !== 'boolean') return []
+    const x = /^([rc])(\d{1,3}):(\d{1,3})$/.exec(k)
+    if (!x) return []
+    const clue = (x[1] === 'r' ? g.rows : g.cols)[Number(x[2])]
+    if (!clue || Number(x[3]) >= clue.length) return []
+    const put = (list: string[], on: boolean) => {
+      const at = list.indexOf(k)
+      if (on && at < 0) list.push(k)
+      else if (!on && at >= 0) list.splice(at, 1)
+      else return false
+      return true
+    }
+    const changedM = put(g.manual, m)
+    const changedA = put(g.autoOff, a)
+    return changedM || changedA ? [{ to: null, msg: { t: 'strike', k, m, a } }] : []
   }
 
   private onBack(id: string): Out[] {

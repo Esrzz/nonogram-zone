@@ -7,6 +7,8 @@ import { createPortal } from 'react-dom'
 import { filledCount, gridClues } from '../lib/nonogram'
 import type { Clue } from '../lib/nonogram'
 import { useSettings } from '../lib/settingsStore'
+import type { LastStroke } from '../lib/roomProtocol'
+import type { RoomExtras } from '../lib/roomClient'
 
 export type Cell = 0 | 1 | 2 // 0 vacío, 1 relleno, 2 marca X
 
@@ -58,10 +60,19 @@ export interface SharedBoard {
   me: number
   /** Dueños iniciales: un carácter por celda ('0' nadie, '1'–'8') */
   initialOwners?: string
-  /** Mis cambios, juntados por cuadro: [índice, valor] */
-  onPaint: (changes: [number, number][]) => void
+  /** Pistas tachadas y destachadas a mano que ya había en la partida (son de todos) */
+  initialManual?: string[]
+  initialAutoOff?: string[]
+  /** Último trazo de cada jugador al entrar (dueño → celdas) */
+  initialLast?: Record<string, LastStroke>
+  /** Mis cambios, juntados por cuadro: [índice, valor], con el número del trazo al que pertenecen */
+  onPaint: (changes: [number, number][], stroke: number) => void
+  /** Tacho o destacho una pista: se le avisa a los demás jugadores */
+  onStrike: (key: string, manual: boolean, autoOff: boolean) => void
   /** Registra la función que aplica los cambios de los demás: [índice, valor, dueño] */
   register: (apply: (changes: [number, number, number][]) => void) => void
+  /** Registra lo que llega de los demás que no son celdas: pistas tachadas y su último trazo */
+  registerExtras: (h: RoomExtras) => void
 }
 
 interface Props {
@@ -73,6 +84,8 @@ interface Props {
   shared?: SharedBoard
   /** Identifica el nonograma para conservar el historial de cambios aunque el tablero se vuelva a armar (reconexión) */
   historyKey?: string
+  /** Hora (de este equipo, en ms) en que se puede empezar a resolver: hasta entonces el tablero queda tapado con la cuenta regresiva */
+  startAt?: number
   children: (ctx: BoardCtx) => ReactNode
 }
 
@@ -115,12 +128,21 @@ const ClueLine = memo(function ClueLine({ clue, mask, axis, idx, side, onToggle 
  * Todas las celdas. El marcado se arma una sola vez; cuando cambian las celdas solo se tocan en el DOM las que cambiaron
  * (con 22 500 celdas, volver a dibujarlas todas con React tardaba cientos de milisegundos por trazo).
  */
-const Grid = memo(function Grid({ cells, size, gridRef, owners, palette }: { cells: Cell[]; size: number; gridRef: React.RefObject<HTMLDivElement | null>; owners?: Uint8Array; palette?: string[] }) {
+const Grid = memo(function Grid({ cells, size, gridRef, owners, palette, marks }: { cells: Cell[]; size: number; gridRef: React.RefObject<HTMLDivElement | null>; owners?: Uint8Array; palette?: string[]; marks?: Uint8Array }) {
   const first = useRef(cells)
   const firstOwners = useRef(owners)
+  const firstMarks = useRef(marks)
   const prev = useRef<Cell[]>(cells)
   const prevOwners = useRef<Uint8Array | undefined>(owners)
+  const prevMarks = useRef<Uint8Array | undefined>(marks)
   const colorOf = (v: number, o: number) => (v === 1 && o > 0 && palette ? palette[o - 1] : undefined)
+  /** Estilo en línea de una celda: el color de su dueño y, si es del último trazo de un jugador, el color de su contorno */
+  const styleOf = (v: number, o: number, m: number) => {
+    const bg = colorOf(v, o)
+    const lc = m > 0 && palette ? palette[m - 1] : undefined
+    if (!bg && !lc) return undefined
+    return { ...(bg ? { backgroundColor: bg } : {}), ...(lc ? { '--lc': lc } : {}) } as React.CSSProperties
+  }
   const markup = useMemo(() => {
     const init = first.current
     const out = new Array<React.ReactNode>(init.length)
@@ -131,7 +153,7 @@ const Grid = memo(function Grid({ cells, size, gridRef, owners, palette }: { cel
       const sr = (c + 1) % 5 === 0 && c !== size - 1
       const sb = (r + 1) % 5 === 0 && r !== size - 1
       out[i] = (
-        <div key={i} data-i={i} style={colorOf(v, firstOwners.current?.[i] ?? 0) ? { backgroundColor: colorOf(v, firstOwners.current?.[i] ?? 0) } : undefined} className={`ng-cell${v === 1 ? ' on' : ''}${v === 2 ? ' x' : ''}${sr ? ' sep-r' : ''}${sb ? ' sep-b' : ''}`}>
+        <div key={i} data-i={i} style={styleOf(v, firstOwners.current?.[i] ?? 0, firstMarks.current?.[i] ?? 0)} className={`ng-cell${v === 1 ? ' on' : ''}${v === 2 ? ' x' : ''}${(firstMarks.current?.[i] ?? 0) > 0 ? ' last' : ''}${sr ? ' sep-r' : ''}${sb ? ' sep-b' : ''}`}>
           {v === 2 ? '×' : ''}
         </div>
       )
@@ -142,21 +164,27 @@ const Grid = memo(function Grid({ cells, size, gridRef, owners, palette }: { cel
     const el = gridRef.current
     const p = prev.current
     const po = prevOwners.current
-    if (!el || (p === cells && po === owners)) return
+    const pm = prevMarks.current
+    if (!el || (p === cells && po === owners && pm === marks)) return
     for (let i = 0; i < cells.length; i++) {
       const v = cells[i]
       const o = owners?.[i] ?? 0
-      if (p[i] === v && (po?.[i] ?? 0) === o) continue
+      const m = marks?.[i] ?? 0
+      if (p[i] === v && (po?.[i] ?? 0) === o && (pm?.[i] ?? 0) === m) continue
       const d = el.children[i] as HTMLElement
       d.classList.toggle('on', v === 1)
       d.classList.toggle('x', v === 2)
+      d.classList.toggle('last', m > 0)
       d.textContent = v === 2 ? '×' : ''
       d.style.backgroundColor = colorOf(v, o) ?? ''
+      if (m > 0 && palette) d.style.setProperty('--lc', palette[m - 1])
+      else d.style.removeProperty('--lc')
     }
     prev.current = cells
     prevOwners.current = owners
+    prevMarks.current = marks
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cells, owners, gridRef])
+  }, [cells, owners, marks, gridRef])
   return <>{markup}</>
 })
 
@@ -165,7 +193,7 @@ const Grid = memo(function Grid({ cells, size, gridRef, owners, palette }: { cel
  * Clic = rellenar, clic derecho = marca X, arrastrar = pintar.
  * Rueda = zoom; rueda apretada y arrastrar = mover. Las pistas viven en tiras fijas a los costados.
  */
-export default function NonogramBoard({ size, initialCells, target, shared, historyKey, children }: Props) {
+export default function NonogramBoard({ size, initialCells, target, shared, historyKey, startAt, children }: Props) {
   const settings = useSettings().gameplay
   const { bothSideClues: both, autoStrike, lockStroke, autoCross } = settings
   const zoomMax = zoomMaxFor(size)
@@ -181,7 +209,50 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
   sharedRef.current = shared
   const pending = useRef<[number, number][]>([])
   const flushing = useRef(0)
+  // Trazos: cada arrastre (o acción como autocompletar cruces) lleva un número, para que todos vean el último trazo de cada uno
+  const strokeId = useRef((shared?.initialLast?.[String(shared.me)]?.s ?? -1) + 1)
+  const flushNow = () => {
+    if (flushing.current) {
+      cancelAnimationFrame(flushing.current)
+      flushing.current = 0
+    }
+    const batch = pending.current
+    pending.current = []
+    if (batch.length) sharedRef.current?.onPaint(batch, strokeId.current)
+  }
+  const beginStroke = () => {
+    flushNow() // lo anterior se manda con su número antes de empezar otro trazo
+    strokeId.current++
+  }
+  // Último trazo de cada jugador (dueño → celdas), y el mapa de celdas marcadas que se dibuja como contorno
+  const lastRef = useRef(new Map<number, { s: number; set: Set<number>; t: number }>())
+  const lastClock = useRef(0)
+  const buildMarks = () => {
+    const out = new Uint8Array(size * size)
+    // el trazo más reciente tapa a los demás si se cruzan
+    const all = [...lastRef.current.entries()].sort((a, b) => a[1].t - b[1].t)
+    for (const [by, st] of all) for (const i of st.set) if (i >= 0 && i < out.length) out[i] = by
+    return out
+  }
+  const noteLast = (by: number, s: number, add: number[]) => {
+    const cur = lastRef.current.get(by)
+    if (!cur || cur.s !== s) lastRef.current.set(by, { s, set: new Set(add), t: ++lastClock.current })
+    else {
+      for (const i of add) cur.set.add(i)
+      cur.t = ++lastClock.current
+    }
+    setMarks(buildMarks())
+  }
+  const [marks, setMarks] = useState<Uint8Array | undefined>(() => {
+    if (!shared?.initialLast) return shared ? new Uint8Array(size * size) : undefined
+    for (const [by, st] of Object.entries(shared.initialLast)) lastRef.current.set(Number(by), { s: st.s, set: new Set(st.c), t: ++lastClock.current })
+    return buildMarks()
+  })
   useEffect(() => {
+    shared?.registerExtras({
+      strike: (k, m, a) => setFlags(k, m, a, false),
+      last: noteLast,
+    })
     shared?.register((changes) => {
       setCells((prev) => {
         const next = prev.slice()
@@ -197,6 +268,31 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
     return () => cancelAnimationFrame(flushing.current)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // Cuenta regresiva: el tablero queda tapado hasta `startAt` y no se puede pintar
+  const [left, setLeft] = useState(() => (startAt ? Math.max(0, startAt - Date.now()) : 0))
+  const [goFlash, setGoFlash] = useState(false)
+  const startedLocked = useRef(left > 0)
+  useEffect(() => {
+    if (!startAt) return setLeft(0)
+    let flash: ReturnType<typeof setTimeout> | undefined
+    const tick = () => {
+      const l = Math.max(0, startAt - Date.now())
+      setLeft(l)
+      if (l === 0) {
+        clearInterval(id)
+        if (startedLocked.current) {
+          setGoFlash(true) // "¡YA!" un momento, solo si de verdad hubo cuenta regresiva
+          flash = setTimeout(() => setGoFlash(false), 800)
+        }
+      }
+    }
+    const id = setInterval(tick, 100)
+    tick()
+    return () => {
+      clearInterval(id)
+      clearTimeout(flash)
+    }
+  }, [startAt])
   const paint = useRef<Cell | null>(null)
   // Trazo en curso: celdas cambiadas con su valor anterior. Volver sobre ellas con el mouse las deja como estaban.
   const trail = useRef<{ i: number; prev: Cell }[]>([])
@@ -326,8 +422,36 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
   // Pistas tachadas. `manual`: las que tachó la persona. Con el tachado automático, una línea completa (lo pintado coincide
   // con sus pistas) se tacha sola; `autoOff` guarda las que la persona destachó a pesar de eso. Si la línea deja de cumplirse,
   // se destachan solas las automáticas (y se olvidan los destachados) pero las manuales quedan.
-  const [manual, setManual] = useState<Set<string>>(() => new Set())
-  const [autoOff, setAutoOff] = useState<Set<string>>(() => new Set())
+  // En multijugador estas dos listas son de todos: cada cambio se le avisa a los demás (y llegan los suyos).
+  const [manual, setManual] = useState<Set<string>>(() => new Set(shared?.initialManual ?? []))
+  const [autoOff, setAutoOff] = useState<Set<string>>(() => new Set(shared?.initialAutoOff ?? []))
+  const manualRef = useRef(manual)
+  manualRef.current = manual
+  const autoOffRef = useRef(autoOff)
+  autoOffRef.current = autoOff
+  // Cambia las dos marcas de una pista ("tachada a mano", "destachada a mano"); `emit` avisa a los demás jugadores
+  const setFlags = (key: string, m: boolean, a: boolean, emit = true) => {
+    const curM = manualRef.current.has(key)
+    const curA = autoOffRef.current.has(key)
+    if (curM === m && curA === a) return
+    if (curM !== m) {
+      const n = new Set(manualRef.current)
+      if (m) n.add(key)
+      else n.delete(key)
+      manualRef.current = n
+      setManual(n)
+    }
+    if (curA !== a) {
+      const n = new Set(autoOffRef.current)
+      if (a) n.add(key)
+      else n.delete(key)
+      autoOffRef.current = n
+      setAutoOff(n)
+    }
+    if (emit) sharedRef.current?.onStrike(key, m, a)
+  }
+  // Cruces que puso solo el autocompletado al tocar una pista autotachada (línea → celdas), para poder sacarlas con otro clic
+  const crossed = useRef(new Map<string, number[]>())
   // La línea pintada coincide con sus pistas (aunque no sea la solución)
   const lineMatches = (axis: 'r' | 'c', i: number) => {
     if (!target) return false
@@ -336,16 +460,35 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
     return want.length > 0 && sameClues([got], [want])
   }
   const lineDone = (axis: 'r' | 'c', i: number) => autoStrike && lineMatches(axis, i)
-  // Marca con × las celdas vacías de una fila o columna (no toca las pintadas)
-  const crossLine = (axis: 'r' | 'c', i: number) => {
-    const edits: Edit[] = []
+  const emptyCells = (axis: 'r' | 'c', i: number) => {
+    const out: number[] = []
     for (let j = 0; j < size; j++) {
       const idx = axis === 'r' ? i * size + j : j * size + i
-      if (cellsRef.current[idx] === 0) {
-        edits.push([idx, 0, 2])
-        apply(idx, 2)
-      }
+      if (cellsRef.current[idx] === 0) out.push(idx)
     }
+    return out
+  }
+  // Marca con × las celdas vacías de una fila o columna (no toca las pintadas). Con `track`, recuerda cuáles puso.
+  const crossLine = (axis: 'r' | 'c', i: number, track = false) => {
+    const edits: Edit[] = []
+    const added = emptyCells(axis, i)
+    if (added.length) beginStroke()
+    for (const idx of added) {
+      edits.push([idx, 0, 2])
+      apply(idx, 2)
+    }
+    pushEdits(edits)
+    if (track && added.length) crossed.current.set(`${axis}${i}`, added)
+  }
+  // Saca las cruces que había puesto el autocompletado (solo las que siguen siendo cruz)
+  const uncrossLine = (lineKey: string) => {
+    const added = crossed.current.get(lineKey) ?? []
+    crossed.current.delete(lineKey)
+    const edits: Edit[] = []
+    for (const idx of added) if (cellsRef.current[idx] === 2) edits.push([idx, 2, 0])
+    if (!edits.length) return
+    beginStroke()
+    for (const [idx] of edits) apply(idx, 0)
     pushEdits(edits)
   }
   const isStruck = (axis: 'r' | 'c', i: number, k: number) => {
@@ -354,27 +497,43 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
   }
   const toggleStrike = (axis: 'r' | 'c', i: number, k: number) => {
     const key = `${axis}${i}:${k}`
-    const edit = (set: Set<string>, fn: (n: Set<string>) => void) => {
-      const n = new Set(set)
-      fn(n)
-      return n
-    }
+    const lineKey = `${axis}${i}`
     if (isStruck(axis, i, k)) {
-      setManual((m) => edit(m, (n) => n.delete(key)))
-      if (lineDone(axis, i)) setAutoOff((o) => edit(o, (n) => n.add(key)))
+      const autoStruck = !manual.has(key) // se tachó sola, por completar la línea
+      // 1.er clic en una pista autotachada: completa las cruces de la línea y todo queda tachado
+      if (autoCross && autoStruck && !crossed.current.has(lineKey) && emptyCells(axis, i).length > 0) {
+        crossLine(axis, i, true)
+        return
+      }
+      // 2.º clic: se deshace todo lo automático (las cruces y las pistas autotachadas de la línea)
+      if (crossed.current.has(lineKey)) {
+        uncrossLine(lineKey)
+        const line = axis === 'r' ? clues.rows[i] : clues.cols[i]
+        line.forEach((_, kk) => {
+          const kkKey = `${axis}${i}:${kk}`
+          if (kkKey === key) setFlags(kkKey, false, lineDone(axis, i) || autoOffRef.current.has(kkKey))
+          else if (!manualRef.current.has(kkKey) && lineDone(axis, i)) setFlags(kkKey, false, true)
+        })
+        return
+      }
+      // clic común: se destacha esa pista
+      setFlags(key, false, lineDone(axis, i) || autoOffRef.current.has(key))
     } else {
-      setManual((m) => edit(m, (n) => n.add(key)))
-      setAutoOff((o) => (o.has(key) ? edit(o, (n) => n.delete(key)) : o))
+      setFlags(key, true, false)
       // Autocompletar cruces: con todas las pistas tachadas, o al tocar una pista de una línea que ya coincide
       const line = axis === 'r' ? clues.rows[i] : clues.cols[i]
       const allStruck = line.every((_, kk) => kk === k || isStruck(axis, i, kk))
       if (autoCross && (allStruck || lineMatches(axis, i))) crossLine(axis, i)
     }
   }
-  // Una línea que deja de estar completa olvida sus "destachados"
+  // Una línea que deja de estar completa olvida sus "destachados" y las cruces que recordaba. Solo mira las pistas
+  // (no el ajuste de tachado automático de cada uno), así todos los jugadores llegan al mismo resultado.
   useEffect(() => {
+    for (const lineKey of [...crossed.current.keys()]) {
+      if (!lineMatches(lineKey[0] as 'r' | 'c', Number(lineKey.slice(1)))) crossed.current.delete(lineKey)
+    }
     if (autoOff.size === 0) return
-    const keep = new Set([...autoOff].filter((k) => lineDone(k[0] as 'r' | 'c', Number(k.slice(1).split(':')[0]))))
+    const keep = new Set([...autoOff].filter((k) => lineMatches(k[0] as 'r' | 'c', Number(k.slice(1).split(':')[0]))))
     if (keep.size !== autoOff.size) setAutoOff(keep)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [painted, autoStrike])
@@ -402,9 +561,7 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
       if (!flushing.current) {
         flushing.current = requestAnimationFrame(() => {
           flushing.current = 0
-          const batch = pending.current
-          pending.current = []
-          if (batch.length) sharedRef.current?.onPaint(batch)
+          flushNow()
         })
       }
     }
@@ -439,12 +596,13 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
   const down = (e: React.PointerEvent, i: number) => {
     if (e.button === 1 || moveMode) return // la rueda apretada (o el modo mover) mueve la vista, no pinta
     e.preventDefault()
-    if (isTheirs(i)) return
+    if (left > 0 || isTheirs(i)) return // cuenta regresiva en curso, o celda de otro jugador
     const t: Cell = e.button === 2 ? 2 : 1
     const v: Cell = cells[i] === t ? 0 : t
     paint.current = v
     trail.current = []
     lock.current = target && lockStroke ? newLock(i, size) : null
+    beginStroke()
     setStroke({ start: i, cur: i, v, x: e.clientX, y: e.clientY })
     stepCell(i, v)
   }
@@ -484,8 +642,16 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
     const step = horizontal ? 1 : size
     const inLine = (j: number) => (horizontal ? Math.floor(j / size) === Math.floor(stroke.cur / size) : j % size === stroke.cur % size)
     if (stroke.v === 0) {
-      const n = trail.current.length // celdas que lleva borradas; al volver sobre el trazo baja y desaparece
-      if (n >= 2) tip = `−${n}`
+      // Al borrar se muestra lo que suma la línea que queda a cada lado de la celda (no cuánto se lleva borrado)
+      const kind = trail.current[0]?.prev // lo que se está borrando: 1 (relleno) o 2 (×)
+      if (kind === 1 || kind === 2) {
+        let a = 0
+        for (let j = stroke.cur - step; j >= 0 && inLine(j) && cells[j] === kind; j -= step) a++
+        let b = 0
+        for (let j = stroke.cur + step; j < total && inLine(j) && cells[j] === kind; j += step) b++
+        const mark = kind === 2 ? '×' : ''
+        if (a + b > 0) tip = a && b ? `${mark}${a} · ${b}` : `${mark}${a || b}`
+      }
     } else {
       let n = 1
       for (let j = stroke.cur - step; j >= 0 && inLine(j) && cells[j] === stroke.v; j -= step) n++
@@ -498,6 +664,7 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
     const edits = stack.pop()
     setUndoCount(stack.length)
     if (!edits) return
+    beginStroke()
     for (let k = edits.length - 1; k >= 0; k--) {
       const [i, prev, next] = edits[k]
       if (cellsRef.current[i] !== next || isTheirs(i)) continue // ya cambió (o es de otro jugador): no se toca
@@ -543,6 +710,7 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
     clear: () => {
       const edits: Edit[] = []
       cellsRef.current.forEach((v, i) => v !== 0 && !isTheirs(i) && edits.push([i, v, 0]))
+      if (edits.length) beginStroke()
       for (const [i] of edits) apply(i, 0)
       pushEdits(edits)
     },
@@ -552,6 +720,7 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
         const want = c[i] === 1 ? 1 : 0
         if (cellsRef.current[i] !== want && !isTheirs(i)) edits.push([i, cellsRef.current[i], want])
       }
+      if (edits.length) beginStroke()
       for (const [i, , n] of edits) apply(i, n as Cell)
       pushEdits(edits)
     },
@@ -631,7 +800,7 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
               if (i !== null) enter(i)
             }}
           >
-            <Grid cells={cells} size={size} gridRef={gridRef} owners={owners} palette={shared?.palette} />
+            <Grid cells={cells} size={size} gridRef={gridRef} owners={owners} palette={shared?.palette} marks={marks} />
           </div>
         </div>
         {both && (
@@ -651,6 +820,11 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
               </div>
             </div>
           </>
+        )}
+        {(left > 0 || goFlash) && (
+          <div className={`ng-countdown${left > 0 ? '' : ' go'}`} role="status" aria-live="assertive">
+            <span key={left > 0 ? Math.ceil(left / 1000) : 'go'}>{left > 0 ? Math.ceil(left / 1000) : '¡YA!'}</span>
+          </div>
         )}
       </div>
 
