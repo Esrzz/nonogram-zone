@@ -3,6 +3,8 @@ import { THEMES, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../lib/settin
 import { updateSettings, useSettings } from '../lib/settingsStore'
 import { useFullscreen } from '../lib/useFullscreen'
 import HotkeysModal from './HotkeysModal'
+import SoundtrackModal from './SoundtrackModal'
+import type { SoundtrackKind } from './SoundtrackModal'
 import { useMusic } from '../lib/music'
 
 type Tab = 'video' | 'audio' | 'jugabilidad' | 'otros'
@@ -34,10 +36,8 @@ export default function SettingsModal({
   const [hotkeysOpen, setHotkeysOpen] = useState(false)
   const audio = useSettings().audio
 
-  const toggleTrack = (key: 'menuOff' | 'gameOff', file: string, on: boolean) =>
-    updateSettings((d) => {
-      d.audio[key] = on ? d.audio[key].filter((f) => f !== file) : [...d.audio[key], file]
-    })
+  const [soundtrack, setSoundtrack] = useState<SoundtrackKind | null>(null)
+  const countOn = (tracks: { file: string }[], off: string[]) => `${tracks.filter((t) => !off.includes(t.file)).length}/${tracks.length}`
 
   const TABS: { id: Tab; label: string }[] = [
     { id: 'video',       label: '🖥 Video' },
@@ -101,27 +101,18 @@ export default function SettingsModal({
                 />
               </div>
 
-              {([
-                ['menuOff', 'Menu Soundtrack', 'Suena en el menú y fuera de las partidas.', lists.menu, audio.menuOff, 'public/audio/Music'],
-                ['gameOff', 'InGame Soundtrack', 'Suena solo mientras jugás una partida.', lists.game, audio.gameOff, 'public/audio/Music/InGame'],
-              ] as const).map(([key, title, hint, tracks, off, dir]) => (
-                <div className="setting-row" key={key}>
-                  <label className="setting-label">{title}</label>
-                  <p className="setting-hint">{hint}</p>
-                  {tracks.length === 0 ? (
-                    <p className="muted">Todavía no hay canciones. Agregalas en {dir} y aparecen acá.</p>
-                  ) : (
-                    <div className="soundtrack-list">
-                      {tracks.map((t) => (
-                        <label key={t.file} className="soundtrack-item">
-                          <input type="checkbox" checked={!off.includes(t.file)} onChange={(e) => toggleTrack(key, t.file, e.target.checked)} />
-                          <span>{t.label}</span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
+              <div className="setting-row">
+                <label className="setting-label">Música</label>
+                <p className="setting-hint">Elegí qué canciones suenan en cada momento.</p>
+                <div className="st-buttons">
+                  <button type="button" className="btn ghost" onClick={() => setSoundtrack('menu')}>
+                    ♪ Menu Soundtrack <span className="muted">· {countOn(lists.menu, audio.menuOff)}</span>
+                  </button>
+                  <button type="button" className="btn ghost" onClick={() => setSoundtrack('game')}>
+                    ♪ InGame Soundtrack <span className="muted">· {countOn(lists.game, audio.gameOff)}</span>
+                  </button>
                 </div>
-              ))}
+              </div>
             </div>
           )}
 
@@ -326,6 +317,7 @@ export default function SettingsModal({
         </div>
       </div>
       {hotkeysOpen && <HotkeysModal onClose={() => setHotkeysOpen(false)} />}
+      {soundtrack && <SoundtrackModal kind={soundtrack} onClose={() => setSoundtrack(null)} />}
     </div>
   )
 }
