@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import Avatar from './Avatar'
 
 interface Props {
@@ -7,15 +8,18 @@ interface Props {
   onSettings: () => void
   /** Volver al menú (crear / resolver) */
   onMenu?: () => void
+  /** Reproductor de música (discreto, a la izquierda de los botones) */
+  player?: ReactNode
 }
 
-export default function Header({ name, avatar, onLogout, onSettings, onMenu }: Props) {
+export default function Header({ name, avatar, onLogout, onSettings, onMenu, player }: Props) {
   return (
     <header className="topbar">
       <div className="topbar-brand">
         <span>Nonogram Zone</span>
       </div>
       <div className="topbar-right">
+        {player}
         {onMenu && (
           <button className="link" onClick={onMenu}>
             Menú

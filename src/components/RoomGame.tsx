@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import Chat from './Chat'
+import GameMusic from './GameMusic'
 import NonogramBoard from './NonogramBoard'
 import { PALETTE } from '../lib/roomProtocol'
 import type { ClientMsg, RoomSnapshot } from '../lib/roomProtocol'
@@ -40,6 +41,7 @@ export default function RoomGame({ room, meId, epoch, skew, send, register, onLe
 
   return (
     <main className="stage play">
+      <GameMusic />
       <NonogramBoard
         key={`${epoch}-${game.startedAt}`}
         historyKey={`${room.code}-${game.startedAt}-${meId}`}

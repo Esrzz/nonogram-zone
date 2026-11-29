@@ -1,20 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { THEMES, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../lib/settings'
 import { updateSettings, useSettings } from '../lib/settingsStore'
 import { useFullscreen } from '../lib/useFullscreen'
 import HotkeysModal from './HotkeysModal'
-import type { Track } from '../lib/audioManifest'
+import { useMusic } from '../lib/music'
 
 type Tab = 'video' | 'audio' | 'jugabilidad' | 'otros'
 
 interface Props {
   musicVolume: number
   sfxVolume: number
-  tracks: Track[]
-  trackFile: string | null
   onMusicVolume: (v: number) => void
   onSfxVolume: (v: number) => void
-  onTrack: (file: string) => void
   onClose: () => void
   /** Con sesión: permite cambiar la contraseña del perfil */
   canChangePassword?: boolean
@@ -24,28 +21,23 @@ interface Props {
 export default function SettingsModal({
   musicVolume,
   sfxVolume,
-  tracks,
-  trackFile,
   onMusicVolume,
   onSfxVolume,
-  onTrack,
   onClose,
   canChangePassword,
   onChangePassword,
 }: Props) {
   const [tab, setTab] = useState<Tab>('audio')
-  const [trackOpen, setTrackOpen] = useState(false)
+  const { lists } = useMusic()
   const fs = useFullscreen()
   const gameplay = useSettings().gameplay
   const [hotkeysOpen, setHotkeysOpen] = useState(false)
-  const currentTrack = tracks.find((t) => t.file === trackFile) ?? tracks[0] ?? null
+  const audio = useSettings().audio
 
-  useEffect(() => {
-    if (!trackOpen) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setTrackOpen(false) } }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [trackOpen])
+  const toggleTrack = (key: 'menuOff' | 'gameOff', file: string, on: boolean) =>
+    updateSettings((d) => {
+      d.audio[key] = on ? d.audio[key].filter((f) => f !== file) : [...d.audio[key], file]
+    })
 
   const TABS: { id: Tab; label: string }[] = [
     { id: 'video',       label: '🖥 Video' },
@@ -109,45 +101,27 @@ export default function SettingsModal({
                 />
               </div>
 
-              <div className="setting-row">
-                <label className="setting-label">Canción de fondo</label>
-                {tracks.length === 0 ? (
-                  <p className="muted">Todavía no hay canciones. Agregalas en public/audio/Music y aparecen acá.</p>
-                ) : (
-                  <div className="track-select">
-                    <button
-                      type="button"
-                      className="track-btn track-select-btn active"
-                      aria-haspopup="listbox"
-                      aria-expanded={trackOpen}
-                      onClick={() => setTrackOpen((o) => !o)}
-                    >
-                      <span className="track-icon">♪</span>
-                      {currentTrack?.label}
-                      <span className="caret">{trackOpen ? '▲' : '▼'}</span>
-                    </button>
-                    {trackOpen && (
-                      <div className="track-list" role="listbox">
-                        {tracks.map((t) => {
-                          const active = currentTrack?.file === t.file
-                          return (
-                            <button
-                              key={t.file}
-                              role="option"
-                              aria-selected={active}
-                              className={`track-btn${active ? ' active' : ''}`}
-                              onClick={() => { onTrack(t.file); setTrackOpen(false) }}
-                            >
-                              <span className="track-icon">{active ? '▶' : '♪'}</span>
-                              {t.label}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+              {([
+                ['menuOff', 'Menu Soundtrack', 'Suena en el menú y fuera de las partidas.', lists.menu, audio.menuOff, 'public/audio/Music'],
+                ['gameOff', 'InGame Soundtrack', 'Suena solo mientras jugás una partida.', lists.game, audio.gameOff, 'public/audio/Music/InGame'],
+              ] as const).map(([key, title, hint, tracks, off, dir]) => (
+                <div className="setting-row" key={key}>
+                  <label className="setting-label">{title}</label>
+                  <p className="setting-hint">{hint}</p>
+                  {tracks.length === 0 ? (
+                    <p className="muted">Todavía no hay canciones. Agregalas en {dir} y aparecen acá.</p>
+                  ) : (
+                    <div className="soundtrack-list">
+                      {tracks.map((t) => (
+                        <label key={t.file} className="soundtrack-item">
+                          <input type="checkbox" checked={!off.includes(t.file)} onChange={(e) => toggleTrack(key, t.file, e.target.checked)} />
+                          <span>{t.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           )}
 
@@ -320,6 +294,24 @@ export default function SettingsModal({
 
           {tab === 'otros' && (
             <div className="settings-section">
+              <div className="setting-row">
+                <label className="setting-label">
+                  Reproductor de música
+                  <span className="setting-value">{audio.hidePlayer ? 'Oculto' : 'Visible'}</span>
+                </label>
+                <div className="check" style={{ justifyContent: 'space-between' }}>
+                  <span>Deshabilitar reproductor de música</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={audio.hidePlayer}
+                    aria-label="Deshabilitar reproductor de música"
+                    className="vtoggle"
+                    onClick={() => updateSettings((d) => { d.audio.hidePlayer = !d.audio.hidePlayer })}
+                  />
+                </div>
+                <p className="setting-hint">Quita el reproductor de la pantalla. La música sigue sonando según lo que elegiste en Audio.</p>
+              </div>
               {canChangePassword ? (
                 <div className="setting-row">
                   <label className="setting-label">Contraseña del perfil</label>

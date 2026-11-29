@@ -21,14 +21,22 @@ function files(dir: string): string[] {
     .sort((a, b) => a.localeCompare(b))
 }
 
-/** Nombre legible a partir del archivo: sin extensión ni sufijos de generación. */
-function labelOf(file: string): string {
-  return basename(file, extname(file)).replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+/** Nombre que se muestra: el del archivo, sin la extensión. */
+const labelOf = (file: string): string => basename(file, extname(file))
+
+/** Carpeta de las canciones de partida dentro de Music (sin distinguir mayúsculas) */
+function inGameDir(music: string): string {
+  if (!existsSync(music)) return join(music, 'InGame')
+  const d = readdirSync(music).find((n) => n.toLowerCase() === 'ingame' && statSync(join(music, n)).isDirectory())
+  return join(music, d ?? 'InGame')
 }
 
 export function buildManifest(root: string) {
   const audio = join(root, 'public', 'audio')
-  const music = files(join(audio, 'Music')).map((f) => ({ file: url('Music', f), label: labelOf(f) }))
+  const musicDir = join(audio, 'Music')
+  const gameDir = inGameDir(musicDir)
+  const music = files(musicDir).map((f) => ({ file: url('Music', f), label: labelOf(f) }))
+  const game = files(gameDir).map((f) => ({ file: url('Music', basename(gameDir), f), label: labelOf(f) }))
   const sfx: Record<string, string[]> = {}
   const sfxDir = join(audio, 'Efectos')
   if (existsSync(sfxDir)) {
@@ -37,11 +45,11 @@ export function buildManifest(root: string) {
       sfx[name] = files(join(sfxDir, name)).map((f) => url('Efectos', name, f))
     }
   }
-  return { music, sfx }
+  return { music, game, sfx }
 }
 
 /**
- * Genera `/audio/manifest.json` leyendo `public/audio/Music` (canciones de fondo) y
+ * Genera `/audio/manifest.json` leyendo `public/audio/Music` (música del menú), `public/audio/Music/InGame` (música de partida) y
  * `public/audio/Efectos/<nombre>` (variantes de cada efecto). Agregar archivos alcanza:
  * aparecen solos en la configuración, sin tocar código.
  */

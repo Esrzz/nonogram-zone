@@ -27,6 +27,8 @@ import type { SavedNonogram } from './lib/saved'
 import { findAvatar, NAME_MAX, suggest, validName } from './lib/profile'
 import { play as playSfx } from './lib/sfx'
 import { useAudio } from './lib/useAudio'
+import MusicSlot from './components/MusicSlot'
+import GameMusic from './components/GameMusic'
 
 interface Profile {
   id: string | null
@@ -72,7 +74,7 @@ export default function App() {
   const [pwBusy, setPwBusy] = useState(false)
   const [pwModal, setPwModal] = useState<'create' | 'change' | null>(null)
   const { members } = useMembers()
-  const { prefs, tracks, setMusicVolume, setSfxVolume, setTrack, startMusic } = useAudio()
+  const { prefs, setMusicVolume, setSfxVolume, startMusic } = useAudio()
 
   // Sonido de clic en cualquier botón habilitado (los botones con sonido propio lo evitan con data-nosound)
   useEffect(() => {
@@ -241,6 +243,7 @@ export default function App() {
             name={profile.name}
             avatar={profile.avatar}
             onSettings={() => setSettingsOpen(true)}
+            player={<MusicSlot />}
             onMenu={screen === 'menu' ? undefined : () => setScreen('menu')}
             onLogout={() => {
               storeToken(null)
@@ -326,6 +329,7 @@ export default function App() {
           )}
           {screen === 'solve' && playing && (
             <main className="stage play">
+              <GameMusic />
               <NonogramBoard key={`s${playing.n}`} size={playing.size} target={{ rows: playing.rows, cols: playing.cols }}>
                 {(ctx) => (
                   <SolvePanel
@@ -431,11 +435,8 @@ export default function App() {
           }}
           musicVolume={prefs.musicVolume}
           sfxVolume={prefs.sfxVolume}
-          tracks={tracks}
-          trackFile={prefs.trackFile}
           onMusicVolume={setMusicVolume}
           onSfxVolume={setSfxVolume}
-          onTrack={setTrack}
           onClose={() => setSettingsOpen(false)}
         />
       )}

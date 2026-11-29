@@ -59,3 +59,9 @@ cd server && npm install && npx wrangler deploy
 
 ## Revertir cambios y atajos
 Botón "↶ Revertir último cambio" (y atajo, por defecto el botón lateral del mouse "atrás"; se cambia en Ajustes → Jugabilidad → Personalizar atajos). Guarda todos los trazos del nonograma; en multijugador cada jugador revierte solo los suyos.
+
+## Música
+- `public/audio/Music/` → música del **menú**; `public/audio/Music/InGame/` → música de **partida** (resolver y coop). Se muestran por nombre de archivo, sin extensión. Agregar archivos alcanza (mp3/ogg/m4a/wav/webm).
+- Se cargan a demanda: al abrir la página solo se baja el manifest; cada canción se descarga al darle play. El reproductor del header también se carga aparte (`React.lazy`).
+- Ajustes → Audio: "Menu Soundtrack" e "InGame Soundtrack" con casillas para elegir qué incluir. Ajustes → Otros: deshabilitar el reproductor (la música sigue sonando).
+- Se recuerda en el navegador la pausa, el volumen, las canciones tildadas y el repetir; si quedó en pausa no arranca sola.

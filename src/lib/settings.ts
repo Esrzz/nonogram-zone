@@ -28,8 +28,16 @@ export interface Settings {
   audio: {
     musicVolume: number
     sfxVolume: number
-    /** Archivo de la canción elegida (null = la primera de la lista) */
-    trackFile: string | null
+    /** Canciones del menú que NO se incluyen (destildadas); las nuevas entran solas */
+    menuOff: string[]
+    /** Canciones de partida que NO se incluyen */
+    gameOff: string[]
+    /** El usuario dejó la música en pausa: no arranca sola al volver a entrar */
+    paused: boolean
+    /** En partida, repetir la canción actual en lugar de pasar a la siguiente */
+    gameLoop: boolean
+    /** Quitar el reproductor de la pantalla (la música sigue sonando) */
+    hidePlayer: boolean
   }
   gameplay: {
     /** Tamaño de la interfaz en % (75–125) */
@@ -52,18 +60,21 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   v: 1,
-  audio: { musicVolume: 0.5, sfxVolume: 0.7, trackFile: null },
+  audio: { musicVolume: 0.5, sfxVolume: 0.7, menuOff: [], gameOff: [], paused: false, gameLoop: true, hidePlayer: false },
   gameplay: { uiScale: 100, hotkeysEnabled: true, bothSideClues: false, autoStrike: false, lockStroke: true, autoCross: false, theme: 'gz', hotkeys: { ...DEFAULT_HOTKEYS } },
 }
 
 export const cloneSettings = (s: Settings): Settings => ({
   v: 1,
-  audio: { ...s.audio },
+  audio: { ...s.audio, menuOff: [...s.audio.menuOff], gameOff: [...s.audio.gameOff] },
   gameplay: { ...s.gameplay, hotkeys: { ...s.gameplay.hotkeys } },
 })
 
 const num = (v: unknown, min: number, max: number, fallback: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback
+
+const fileList = (v: unknown): string[] =>
+  Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 200))].slice(0, 200) : []
 
 /** Acepta cualquier cosa y devuelve una configuración completa y válida (lo que falte o sea inválido, por defecto). */
 export function sanitizeSettings(input: unknown): Settings {
@@ -78,7 +89,11 @@ export function sanitizeSettings(input: unknown): Settings {
     audio: {
       musicVolume: num(audio.musicVolume, 0, 1, d.audio.musicVolume),
       sfxVolume: num(audio.sfxVolume, 0, 1, d.audio.sfxVolume),
-      trackFile: typeof audio.trackFile === 'string' && audio.trackFile.length <= 200 ? audio.trackFile : null,
+      menuOff: fileList(audio.menuOff),
+      gameOff: fileList(audio.gameOff),
+      paused: audio.paused === true,
+      gameLoop: typeof audio.gameLoop === 'boolean' ? audio.gameLoop : d.audio.gameLoop,
+      hidePlayer: audio.hidePlayer === true,
     },
     gameplay: {
       uiScale: scale,
