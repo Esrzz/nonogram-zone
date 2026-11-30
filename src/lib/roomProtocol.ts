@@ -34,6 +34,8 @@ export const CHAT_MAX = 300
 export const CODE_LEN = 5
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 export const normalizeCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LEN)
+/** Un código de sala real: el largo justo y solo letras del alfabeto de los códigos (sin I, O, 0 ni 1). Distingue mayúsculas. */
+export const isRoomCode = (s: string) => s.length === CODE_LEN && [...s].every((ch) => CODE_ALPHABET.includes(ch))
 
 export interface RoomConfig {
   mode: RoomMode
@@ -105,8 +107,12 @@ export type ClientMsg =
   | { t: 'chat'; text: string }
   | { t: 'config'; config: Partial<RoomConfig> }
   | { t: 'color'; color: number }
-  /** `random`: el nonograma salió de una semilla aleatoria (no pegada), así que la partida puede entrar al ranking */
-  | { t: 'start'; solution: string; random?: boolean }
+  /**
+   * `random`: pide un nonograma aleatorio. Si el tamaño tiene ranking (ver rankProtocol) lo genera el servidor y
+   * `solution` se ignora (puede omitirse); la partida puede entrar al ranking. Con una semilla cargada, o en tamaños
+   * sin ranking, `solution` es obligatoria y la partida no cuenta para el ranking.
+   */
+  | { t: 'start'; solution?: string; random?: boolean }
   /** `s`: número de trazo (todas las celdas de un mismo arrastre llevan el mismo) */
   | { t: 'paint'; c: [number, number][]; s?: number }
   /** Tacha o destacha una pista para todos. `m`: tachada a mano; `a`: destachada a mano aunque la línea esté completa */

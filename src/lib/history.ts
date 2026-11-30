@@ -51,10 +51,20 @@ export function loadHistoryMerged(key: string, legacyKeys: string[]): HistoryEnt
 
 export const persistHistory = (key: string, list: HistoryEntry[]): boolean => saveJson(storageKey(key), list.slice(0, MAX_HISTORY))
 
-/** Mejor tiempo por tamaño (solo cuenta los que tienen tiempo medido). */
+/**
+ * Id fijo de una partida cooperativa terminada (sala + hora de inicio): volver a entrar a una sala ya terminada no la
+ * anota dos veces, porque ya existe una entrada con ese id.
+ */
+export const coopEntryId = (code: string, startedAt: number) => `coop:${code}:${startedAt}`
+
+/**
+ * Mejor tiempo por tamaño en SOLITARIO (solo cuenta los que tienen tiempo medido). Las partidas cooperativas quedan
+ * afuera: un tiempo en equipo no es comparable con uno individual.
+ */
 export function bestBySize(list: HistoryEntry[]): { size: number; ms: number; count: number }[] {
   const m = new Map<number, { size: number; ms: number; count: number }>()
   for (const e of list) {
+    if (e.kind === 'coop') continue
     const cur = m.get(e.size) ?? { size: e.size, ms: Infinity, count: 0 }
     cur.count++
     if (e.ms > 0) cur.ms = Math.min(cur.ms, e.ms)

@@ -16,6 +16,8 @@ const cells = (outs: Out[]) => outs.filter((o) => o.msg.t === 'cells').flatMap((
 /** La partida empieza con una cuenta regresiva: acá se arranca "hace un rato" para que ya se pueda pintar */
 const start = (r: RoomCore, size = 5, sol = sol5, random = false) => {
   r.handle('a', { t: 'config', config: { size } })
+  // En los tamaños con ranking el nonograma aleatorio lo genera el servidor: acá se reemplaza por uno conocido
+  r.gen = () => Array.from(sol, Number)
   return r.handle('a', { t: 'start', solution: sol, random }, Date.now() - COUNTDOWN_MS - 1000)
 }
 const ones = Array.from(sol5, Number).flatMap((v, i) => (v === 1 ? [i] : []))
@@ -210,6 +212,70 @@ describe('RoomCore', () => {
     const sol40 = '1'.repeat(1600)
     start(grande, 40, sol40, true)
     expect(grande.snapshot().game!.ranked).toBe(false)
+  })
+
+  it('ranking cooperativo: el servidor genera el nonograma aleatorio e ignora el que mande el anfitrión', () => {
+    const r = mk()
+    r.handle('a', { t: 'config', config: { size: 5 } })
+    r.gen = () => Array.from(sol5, Number)
+    const trivial = '1' + '0'.repeat(24) // lo que mandaría un anfitrión tramposo
+    r.handle('a', { t: 'start', solution: trivial, random: true }, Date.now() - COUNTDOWN_MS - 1000)
+    expect(r.snapshot().game!.ranked).toBe(true)
+    expect(r.d.game!.seed).toBe(encodeSeed(Array.from(sol5, Number), 5))
+    expect(r.d.game!.cells.length).toBe(25)
+    expect(r.d.game!.rows).toEqual(gridClues(Array.from(sol5, Number), 5, 5).rows)
+  })
+
+  it('ranking cooperativo: random sin solution funciona con tamaño de ranking, pero no sin él', () => {
+    const r = mk()
+    r.handle('a', { t: 'config', config: { size: 10 } })
+    r.handle('a', { t: 'start', random: true })
+    expect(r.d.phase).toBe('playing')
+    expect(r.d.game!.ranked).toBe(true)
+    expect(r.d.game!.size).toBe(10)
+    const g = mk() // 40×40 no tiene ranking: sin solution no hay nonograma
+    g.handle('a', { t: 'config', config: { size: 40 } })
+    expect(g.handle('a', { t: 'start', random: true })[0].msg).toMatchObject({ t: 'error', code: 'bad' })
+    expect(g.d.phase).toBe('lobby')
+    const h = mk() // una semilla cargada (random: false) tampoco puede omitir la solución
+    h.handle('a', { t: 'config', config: { size: 10 } })
+    expect(h.handle('a', { t: 'start' })[0].msg).toMatchObject({ t: 'error', code: 'bad' })
+  })
+
+  it('anfitrión: si sale solo del lobby, el siguiente que entra pasa a serlo', () => {
+    const r = RoomCore.create('ABCDE', { id: 'a', name: 'Ana' })
+    r.join('a', 'Ana')
+    r.leave('a')
+    expect(r.d.players).toEqual([])
+    const j = r.join('b', 'Beto')
+    expect(j.ok).toBe(true)
+    expect(r.d.hostId).toBe('b')
+    expect(j.out.some((o) => o.msg.t === 'chat' && /anfitri/.test((o.msg as { msg: { text: string } }).msg.text))).toBe(true)
+    expect(r.handle('b', { t: 'config', config: { size: 15 } })).not.toEqual([]) // ya puede configurar
+    expect(r.d.config.size).toBe(15)
+  })
+
+  it('anfitrión: no cambia mientras está conectado, y vuelve a serlo si es el mismo que reentra', () => {
+    const r = mk()
+    expect(r.d.hostId).toBe('a')
+    r.join('c', 'Cami') // sala llena (2): rechazada, no cambia nada
+    expect(r.d.hostId).toBe('a')
+    const s = RoomCore.create('ABCDE', { id: 'a', name: 'Ana' })
+    s.join('a', 'Ana')
+    s.leave('a')
+    s.join('a', 'Ana')
+    expect(s.d.hostId).toBe('a')
+  })
+
+  it('anfitrión: en una partida, si todos se desconectan y vuelve otro, ese otro pasa a ser anfitrión', () => {
+    const r = mk()
+    start(r)
+    r.leave('a') // el anfitrión se va: pasa a Beto
+    expect(r.d.hostId).toBe('b')
+    r.leave('b') // nadie conectado
+    const back = r.join('a', 'Ana')
+    expect(back.ok).toBe(true)
+    expect(r.d.hostId).toBe('a') // Beto sigue desconectado: el que vuelve queda a cargo
   })
 
   it('abre salas guardadas antes de que existieran las pistas compartidas', () => {

@@ -19,12 +19,12 @@ import { checkSession, consumeLoginFragment, LOGIN_ERRORS, loginUrl, readToken, 
 import { generatePuzzle, monthlyPuzzle } from './lib/generator'
 import type { Puzzle } from './lib/generator'
 import { gridClues } from './lib/nonogram'
-import { encodeSeed, seedToPuzzle } from './lib/seed'
+import { seedToPuzzle } from './lib/seed'
 import { createRoom } from './lib/roomClient'
 import { CODE_LEN, COUNTDOWN_MS, normalizeCode } from './lib/roomProtocol'
 import { RANK_TOP, isRankSize } from './lib/rankProtocol'
-import { fmtRank, rankFinish, rankStart } from './lib/ranking'
-import { loadHistoryMerged, persistHistory } from './lib/history'
+import { fmtRank, rankFinish, rankNew, rankStart } from './lib/ranking'
+import { coopEntryId, loadHistoryMerged, persistHistory } from './lib/history'
 import type { HistoryEntry, HistoryKind } from './lib/history'
 import { legacyKeys, loadSavedMerged, persistSaved, profileKey, stringToCells } from './lib/saved'
 import type { SavedNonogram } from './lib/saved'
@@ -203,8 +203,9 @@ export default function App() {
     setHistory(key ? loadHistoryMerged(key, legacyKeys(key, profile?.name ?? '', session?.name ?? '')) : [])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
-  const addHistory = (e: Omit<HistoryEntry, 'id' | 'at'>) => {
-    const next = [{ ...e, id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: Date.now() }, ...history]
+  const addHistory = (e: Omit<HistoryEntry, 'id' | 'at'>, id?: string) => {
+    if (id && history.some((h) => h.id === id)) return // esa partida ya está anotada
+    const next = [{ ...e, id: id ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: Date.now() }, ...history]
     persistHistory(key, next)
     setHistory(next)
   }
@@ -235,7 +236,17 @@ export default function App() {
       setBusy(false)
     }, 30)
   }
-  const newRandom = (size: number) => start(() => generatePuzzle(size), 'Aleatorio', 'random', true)
+  // Con sesión y en un tamaño con ranking, el nonograma lo elige el servidor (así nadie puede elegir uno fácil para el
+  // ranking). Si no hay sesión o el servidor no responde, se genera acá y esa partida no entra al ranking.
+  const newRandom = (size: number) => {
+    if (!token || !isRankSize(size)) return start(() => generatePuzzle(size), 'Aleatorio', 'random', !token)
+    if (busy) return // ya se está pidiendo uno (el servidor no entrega dos seguidos)
+    setBusy(true)
+    void rankNew(token, size).then((seed) => {
+      if (seed) start(() => seedToPuzzle(seed), 'Aleatorio', 'random', true)
+      else start(() => generatePuzzle(size), 'Aleatorio', 'random', false)
+    })
+  }
   const loadSeed = (seed: string) => start(() => seedToPuzzle(seed), 'Semilla', 'random')
   // Volver a un nonograma en curso desde el menú: tablero nuevo, con su cuenta regresiva
   const resumeSolve = () => {
@@ -257,9 +268,8 @@ export default function App() {
     setRankNote(null)
     runRef.current = Promise.resolve(false)
     if (screen !== 'solve' || !playing?.ranked || !token) return
-    const seed = encodeSeed(playing.solution, playing.size)
     const id = setTimeout(() => {
-      runRef.current = rankStart(token, seed)
+      runRef.current = rankStart(token)
     }, Math.max(0, playing.startAt - Date.now()))
     return () => clearTimeout(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -343,7 +353,7 @@ export default function App() {
                   setRoomCode(null)
                   setPendingSeed(null)
                 }}
-                onDone={(size, ms) => addHistory({ label: `Cooperativo · sala ${roomCode}`, size, kind: 'coop', ms })}
+                onDone={(size, ms, startedAt) => addHistory({ label: `Cooperativo · sala ${roomCode}`, size, kind: 'coop', ms }, coopEntryId(roomCode, startedAt))}
               />
             ) : (
               <MultiHome
