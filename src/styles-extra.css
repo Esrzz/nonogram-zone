@@ -93,6 +93,7 @@
 /* Las celdas cambian al instante (sin fundido en el hover ni al pintar): menos trabajo por cuadro al arrastrar */
 .ng-cell { transition: none; }
 
+
 /* Línea que separa de a 5: un poco más gruesa para que se note (antes 3px, 2px en tableros grandes). Con celdas diminutas (.tiny) queda en 1px. */
 .ng-cell.sep-r { border-right-width: 4px; }
 .ng-cell.sep-b { border-bottom-width: 4px; }
