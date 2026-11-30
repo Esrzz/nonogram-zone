@@ -125,6 +125,19 @@ const ClueLine = memo(function ClueLine({ clue, mask, axis, idx, side, onToggle 
 })
 
 /**
+ * Indicador flotante del trazo. Su posición se mueve directo en el DOM (ver `move`): así el tablero no se vuelve a
+ * dibujar en cada movimiento del mouse, solo cuando cambia el número que muestra.
+ */
+const StrokeTip = memo(function StrokeTip({ text, elRef, x, y }: { text: string; elRef: React.RefObject<HTMLDivElement | null>; x: number; y: number }) {
+  return createPortal(
+    <div ref={elRef} className="ng-tip" style={{ left: x, top: y }} aria-hidden="true">
+      {text}
+    </div>,
+    document.body,
+  )
+})
+
+/**
  * Todas las celdas. El marcado se arma una sola vez; cuando cambian las celdas solo se tocan en el DOM las que cambiaron
  * (con 22 500 celdas, volver a dibujarlas todas con React tardaba cientos de milisegundos por trazo).
  */
@@ -327,7 +340,10 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
   // Modo mover (como "Move mode" de otros sitios): el clic izquierdo arrastra el tablero en vez de pintar
   const [moveMode, setMoveMode] = useState(false)
   // Trazo en curso: sirve para mostrar cuántas celdas lleva la línea que se está pintando
-  const [stroke, setStroke] = useState<{ start: number; cur: number; v: Cell; x: number; y: number } | null>(null)
+  const [stroke, setStroke] = useState<{ start: number; cur: number; v: Cell } | null>(null)
+  // Dónde está el mouse durante el trazo (para el indicador). No es estado: moverlo no redibuja el tablero.
+  const tipPos = useRef({ x: 0, y: 0, k: 1 })
+  const tipEl = useRef<HTMLDivElement>(null)
   // Trazo bloqueado (solo al resolver): origen, eje elegido y última celda pintada
   const lock = useRef<StrokeLock | null>(null)
   const live = useRef({ zoom: 1, off: { x: 0, y: 0 }, vs: { w: 0, h: 0 } })
@@ -603,7 +619,8 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
     trail.current = []
     lock.current = target && lockStroke ? newLock(i, size) : null
     beginStroke()
-    setStroke({ start: i, cur: i, v, x: e.clientX, y: e.clientY })
+    tipPos.current = { x: e.clientX, y: e.clientY, k: ratio() }
+    setStroke({ start: i, cur: i, v })
     stepCell(i, v)
   }
   const enter = (i: number) => {
@@ -630,7 +647,16 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
   }
   const move = (e: React.PointerEvent) => {
     movePan(e)
-    if (paint.current !== null) setStroke((st) => (st ? { ...st, x: e.clientX, y: e.clientY } : st))
+    if (paint.current !== null) {
+      const t = tipPos.current
+      t.x = e.clientX
+      t.y = e.clientY
+      const el = tipEl.current
+      if (el) {
+        el.style.left = `${t.x / t.k}px`
+        el.style.top = `${t.y / t.k}px`
+      }
+    }
   }
 
   // Indicador sobre el mouse: largo de la línea que se está pintando (en la fila o columna del trazo)
@@ -829,13 +855,7 @@ export default function NonogramBoard({ size, initialCells, target, shared, hist
       </div>
 
       <div className="ng-panel">{children(ctx)}</div>
-      {stroke && tip &&
-        createPortal(
-          <div className="ng-tip" style={{ left: stroke.x / ratio(), top: stroke.y / ratio() }} aria-hidden="true">
-            {tip}
-          </div>,
-          document.body,
-        )}
+      {stroke && tip && <StrokeTip text={tip} elRef={tipEl} x={tipPos.current.x / tipPos.current.k} y={tipPos.current.y / tipPos.current.k} />}
     </div>
   )
 }

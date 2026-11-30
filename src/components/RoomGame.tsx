@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import Chat from './Chat'
 import GameMusic from './GameMusic'
 import NonogramBoard from './NonogramBoard'
@@ -22,24 +22,33 @@ const fmt = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
+/**
+ * Cronómetro de la partida, en su propio componente: se actualiza dos veces por segundo sin volver a dibujar la sala
+ * (ni el tablero, que antes se redibujaba entero con cada tic).
+ */
+const RoomClock = memo(function RoomClock({ startedAt, doneAt, skew }: { startedAt: number; doneAt: number | null; skew: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (doneAt) return
+    const id = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(id)
+  }, [doneAt])
+  return <span className="timer">{fmt((doneAt ?? now + skew) - startedAt)}</span>
+})
+
 /** Partida cooperativa: tablero compartido a la izquierda; jugadores, cronómetro y chat a la derecha. */
 export default function RoomGame({ room, meId, epoch, skew, send, register, registerExtras, onLeave }: Props) {
   const game = room.game!
   const isHost = room.hostId === meId
   const me = room.players.find((p) => p.id === meId)
   const done = room.phase === 'done'
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (done) return
-    const id = setInterval(() => setNow(Date.now()), 500)
-    return () => clearInterval(id)
-  }, [done])
 
   // El estado inicial del tablero se toma al montar (y al reconectar, con `epoch`)
   const initial = useMemo(() => Array.from(game.cells, (c) => Number(c) || 0), [epoch, game.startedAt]) // eslint-disable-line react-hooks/exhaustive-deps
   const owners = useMemo(() => game.owners, [epoch, game.startedAt]) // eslint-disable-line react-hooks/exhaustive-deps
   const palette = useMemo(() => PALETTE.map((c) => c.hex), [])
-  const elapsed = (done && game.doneAt ? game.doneAt : now + skew) - game.startedAt
+  // Tiempo final (solo cuando terminó); mientras se juega lo muestra RoomClock
+  const finalMs = (game.doneAt ?? 0) - game.startedAt
 
   return (
     <main className="stage play">
@@ -68,7 +77,7 @@ export default function RoomGame({ room, meId, epoch, skew, send, register, regi
           <div className="room-side">
             <div className="card room-info">
               <strong>Sala {room.code}</strong>
-              <span className="timer">{fmt(elapsed)}</span>
+              <RoomClock startedAt={game.startedAt} doneAt={done ? game.doneAt : null} skew={skew} />
               <ul className="players compact">
                 {room.players.map((p) => (
                   <li key={p.id} className={p.connected ? '' : 'off'}>
@@ -78,7 +87,7 @@ export default function RoomGame({ room, meId, epoch, skew, send, register, regi
                 ))}
               </ul>
               {game.ranked && !done && <p className="muted small rk-flag">🏆 Esta partida cuenta para el ranking.</p>}
-              {done && <p className="ok" role="status">¡Lo completaron juntos en {fmt(elapsed)}!{game.ranked ? ' Su tiempo entró al ranking cooperativo.' : ''}</p>}
+              {done && <p className="ok" role="status">¡Lo completaron juntos en {fmt(finalMs)}!{game.ranked ? ' Su tiempo entró al ranking cooperativo.' : ''}</p>}
               <button className="btn ghost" onClick={ctx.undo} disabled={!ctx.canUndo || done} title="Revierte tu último cambio (no los de otros jugadores)">↶ Revertir último cambio</button>
               <div className="lobby-actions">
                 {done && isHost && <button className="btn primary" onClick={() => send({ t: 'back' })}>Volver al lobby</button>}

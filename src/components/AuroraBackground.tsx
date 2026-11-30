@@ -185,13 +185,23 @@ export default function AuroraBackground() {
       raf = requestAnimationFrame(loop)
     }
 
+    // Con la pestaña oculta no se dibuja nada; al volver, sigue donde corresponde (la animación depende de la hora, no de cuadros)
+    const onVisibility = () => {
+      if (reduce) return
+      if (document.hidden) {
+        cancelAnimationFrame(raf)
+        raf = 0
+      } else if (!raf) raf = requestAnimationFrame(loop)
+    }
+
     resize()
     // con movimiento reducido no hay animación: se redibuja al cambiar el tema
     const unsub = subscribeSettings(() => { if (reduce) draw(0) })
     window.addEventListener('resize', resize)
     if (!reduce) {
       window.addEventListener('pointermove', onMove, { passive: true })
-      raf = requestAnimationFrame(loop)
+      document.addEventListener('visibilitychange', onVisibility)
+      raf = document.hidden ? 0 : requestAnimationFrame(loop)
     }
 
     return () => {
@@ -199,6 +209,7 @@ export default function AuroraBackground() {
       cancelAnimationFrame(raf)
       window.removeEventListener('resize', resize)
       window.removeEventListener('pointermove', onMove)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [])
 
