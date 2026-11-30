@@ -4,7 +4,8 @@
 //   GET  /rooms/<CÓDIGO>/ws  -> WebSocket de la sala; el primer mensaje es { t: "hello", token }
 //   GET  /rank?kind=solo&size=10            -> top 100 de tiempos en solitario ({ entries })
 //   GET  /rank?kind=coop&players=2&size=10  -> top 100 de tiempos cooperativos
-//   POST /rank/solo/start  { seed }         -> empieza a contar el tiempo de una partida en solitario (con sesión)
+//   POST /rank/solo/new    { size }         -> el servidor elige un nonograma aleatorio y devuelve { seed } (con sesión)
+//   POST /rank/solo/start                   -> avisa que terminó la cuenta regresiva: desde acá el servidor mide el tiempo
 //   POST /rank/solo/finish { cells }        -> termina la partida: el servidor valida el tablero y anota el tiempo
 //   GET  /health
 //
@@ -14,9 +15,10 @@
 
 import { RoomCore } from './roomCore.ts'
 import { RankingStore } from './rankingCore.ts'
-import { CODE_ALPHABET, CODE_LEN } from '../../src/lib/roomProtocol.ts'
+import { CODE_ALPHABET, CODE_LEN, isRoomCode } from '../../src/lib/roomProtocol.ts'
 import { boardKey, isCoopPlayers, isRankSize } from '../../src/lib/rankProtocol.ts'
-import { decodeSeed } from '../../src/lib/seed.ts'
+import { encodeSeed } from '../../src/lib/seed.ts'
+import { generatePuzzle } from '../../src/lib/generator.ts'
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -113,13 +115,18 @@ export default {
         return ranking(env).fetch(`https://rank/board?key=${encodeURIComponent(boardKey(kind, size, players))}`)
       }
 
-      if (url.pathname === '/rank/solo/start' && request.method === 'POST') {
+      if (url.pathname === '/rank/solo/new' && request.method === 'POST') {
         const user = await userOf(request, env)
         if (!user) return json({ error: 'Sesión inválida o vencida' }, 401)
         const body = await bodyOf(request)
-        const d = typeof body?.seed === 'string' ? decodeSeed(body.seed) : null
-        if (!d || !isRankSize(d.size)) return json({ error: 'Esa semilla no tiene ranking' }, 400)
-        return ranking(env).fetch('https://rank/run/start', { method: 'POST', body: JSON.stringify({ user, seed: body.seed }) })
+        if (!isRankSize(body?.size)) return json({ error: 'Ese tamaño no tiene ranking' }, 400)
+        return ranking(env).fetch('https://rank/run/new', { method: 'POST', body: JSON.stringify({ user, size: body.size }) })
+      }
+
+      if (url.pathname === '/rank/solo/start' && request.method === 'POST') {
+        const user = await userOf(request, env)
+        if (!user) return json({ error: 'Sesión inválida o vencida' }, 401)
+        return ranking(env).fetch('https://rank/run/start', { method: 'POST', body: JSON.stringify({ user }) })
       }
 
       if (url.pathname === '/rank/solo/finish' && request.method === 'POST') {
@@ -132,10 +139,20 @@ export default {
       return json({ error: 'No encontrado' }, 404)
     }
 
-    const ws = /^\/rooms\/([A-Za-z0-9]{1,12})\/ws$/.exec(url.pathname)
+    const ws = /^\/rooms\/([^/]{1,64})\/ws$/.exec(url.pathname)
     if (ws) {
       if (request.headers.get('Upgrade') !== 'websocket') return json({ error: 'Se esperaba un WebSocket' }, 426)
       const code = ws[1].toUpperCase()
+      // Un código que no puede existir (largo o letras que no usan los códigos) no llega a ningún Durable Object: no se
+      // crea uno por cada texto inventado. Se contesta como una sala inexistente, igual que la página lo espera.
+      if (!isRoomCode(code)) {
+        const pair = new WebSocketPair()
+        const [client, server] = [pair[0], pair[1]]
+        server.accept()
+        server.send(JSON.stringify({ t: 'error', code: 'no-room', msg: 'Esa sala no existe o ya se cerró.' }))
+        server.close(4004, 'no-room')
+        return new Response(null, { status: 101, webSocket: client })
+      }
       return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request)
     }
 
@@ -303,10 +320,14 @@ export class Ranking {
     if (url.pathname === '/board') return json({ entries: await this.store.board(url.searchParams.get('key') ?? '') })
 
     const body = await request.json()
-    // Solitario: el servidor mide el tiempo desde que la página avisa que arrancó (después de la cuenta regresiva)
+    // Solitario: el servidor elige el nonograma y mide el tiempo desde que la página avisa que arrancó (tras la cuenta regresiva)
+    if (url.pathname === '/run/new') {
+      const r = await this.store.newRun(body.user, body.size, Date.now(), (size) => encodeSeed(generatePuzzle(size).solution, size))
+      return json(r.body, r.status)
+    }
     if (url.pathname === '/run/start') {
-      await this.store.startRun(body.user, body.seed, Date.now())
-      return new Response(null, { status: 204, headers: CORS })
+      const r = await this.store.startRun(body.user, Date.now())
+      return json(r.body, r.status)
     }
     if (url.pathname === '/run/finish') {
       const r = await this.store.finishRun(body.user, body.cells, Date.now())

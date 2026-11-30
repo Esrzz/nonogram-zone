@@ -48,13 +48,15 @@ export function useRoom(code: string, token: string) {
     let attempt = 0
     let retry: ReturnType<typeof setTimeout> | undefined
     let ping: ReturnType<typeof setInterval> | undefined
-    let opened = 0
+    /** Conexiones que ya recibieron el estado completo de la sala (para saber si una nueva es una reconexión) */
+    let synced = 0
 
     const connect = () => {
       setConn('connecting')
       const ws = new WebSocket(`${ROOMS_URL.replace(/^http/, 'ws')}/rooms/${code}/ws`)
       wsRef.current = ws
       let fatal = false
+      let first = true // el primer 'state' de ESTA conexión; los siguientes son cambios normales de la sala
       ws.onopen = () => {
         attempt = 0
         ws.send(JSON.stringify({ t: 'hello', token } satisfies ClientMsg))
@@ -72,7 +74,12 @@ export function useRoom(code: string, token: string) {
           setSkew(m.room.now - Date.now())
           setConn('open')
           setError(null)
-          if (opened++ > 0) setEpoch((e) => e + 1) // se reconectó: hay que repintar con el estado completo
+          // Solo sube al reconectar (primer estado de una conexión que no es la primera): hay que repintar con el estado
+          // completo. Los 'state' siguientes de la misma conexión (cambios de config, fin de partida) no recrean el tablero.
+          if (first) {
+            first = false
+            if (synced++ > 0) setEpoch((e) => e + 1)
+          }
         } else if (m.t === 'chat') {
           const msg: ChatMsg = m.msg
           setRoom((r) => (r ? { ...r, chat: [...r.chat.filter((c) => c.id !== msg.id), msg].slice(-100) } : r))

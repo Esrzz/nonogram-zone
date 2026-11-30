@@ -3,6 +3,7 @@
  * El Durable Object (index.js) solo traduce sockets <-> estos métodos y guarda el estado.
  */
 import { gridClues, lineClue } from '../../src/lib/nonogram'
+import { generatePuzzle } from '../../src/lib/generator'
 import { encodeSeed } from '../../src/lib/seed'
 import { isRankSize } from '../../src/lib/rankProtocol'
 import type { RankEntry, RankPlayer } from '../../src/lib/rankProtocol'
@@ -61,6 +62,8 @@ const same = (a: number[], b: number[]) => a.length === b.length && a.every((v, 
 export class RoomCore {
   d: RoomData
   private lastChat = new Map<string, number>()
+  /** Genera la imagen de un nonograma aleatorio (0/1, fila por fila). Es un campo para poder reemplazarlo en las pruebas. */
+  gen: (size: number) => ArrayLike<number> = (size) => generatePuzzle(size).solution
   /** Tiempo récord pendiente de mandar al ranking (se retira con takeRecord) */
   private pending: RankEntry | null = null
 
@@ -134,6 +137,15 @@ export class RoomCore {
   }
 
   // ---------- entrada y salida ----------
+  /** Si el anfitrión no está (salió del lobby o sigue desconectado), el que entra pasa a ser el anfitrión. */
+  private adoptHost(id: string, name: string, now: number): Out[] {
+    if (this.d.hostId === id) return []
+    const host = this.player(this.d.hostId)
+    if (host?.connected) return []
+    this.d.hostId = id
+    return [this.say(`${name} es ahora el anfitrión.`, now)]
+  }
+
   /** Una persona se conecta (por primera vez o volviendo). `ok: false` = rechazada. */
   join(id: string, name: string, now = Date.now()): { ok: boolean; out: Out[] } {
     const known = this.player(id)
@@ -141,14 +153,16 @@ export class RoomCore {
       const was = known.connected
       known.connected = true
       known.name = name
-      return { ok: true, out: [this.state(), ...(was ? [] : [this.say(`${name} volvió a la sala.`, now)])] }
+      const hosted = this.adoptHost(id, name, now)
+      return { ok: true, out: [...hosted, this.state(), ...(was ? [] : [this.say(`${name} volvió a la sala.`, now)])] }
     }
     if (this.d.phase !== 'lobby') return { ok: false, out: [this.error(id, 'started', 'La partida ya empezó.')] }
     if (this.d.players.length >= this.d.config.maxPlayers) return { ok: false, out: [this.error(id, 'full', 'La sala está llena.')] }
     const taken = new Set(this.d.players.map((p) => p.color))
     const color = PALETTE.findIndex((_, i) => !taken.has(i))
     this.d.players.push({ id, name, color, connected: true })
-    return { ok: true, out: [this.state(), this.say(`${name} entró a la sala.`, now)] }
+    const hosted = this.adoptHost(id, name, now)
+    return { ok: true, out: [...hosted, this.state(), this.say(`${name} entró a la sala.`, now)] }
   }
 
   leave(id: string, now = Date.now()): Out[] {
@@ -219,14 +233,21 @@ export class RoomCore {
   private onStart(id: string, solution: unknown, random: boolean, now: number): Out[] {
     if (id !== this.d.hostId || this.d.phase !== 'lobby') return []
     const n = this.d.config.size
-    if (typeof solution !== 'string' || solution.length !== n * n || !/^[01]+$/.test(solution) || !solution.includes('1')) {
-      return [this.error(id, 'bad', 'El nonograma no es válido.')]
+    // Un nonograma aleatorio de un tamaño con ranking lo genera SIEMPRE el servidor: el anfitrión no elige la imagen
+    // (si no, podía mandar una trivial y anotar un récord falso). Si no tiene ranking (40×40, 50×50) o si la semilla
+    // fue cargada a mano, se usa la imagen que manda el anfitrión, y esa partida nunca entra al ranking.
+    const serverMade = random && isRankSize(n)
+    const picture = serverMade ? this.gen(n) : null
+    if (!picture) {
+      if (typeof solution !== 'string' || solution.length !== n * n || !/^[01]+$/.test(solution) || !solution.includes('1')) {
+        return [this.error(id, 'bad', 'El nonograma no es válido.')]
+      }
     }
-    const cells0 = Array.from(solution, Number)
+    const cells0 = picture ? Array.from(picture, (v) => (v ? 1 : 0)) : Array.from(solution as string, Number)
     const { rows, cols } = gridClues(cells0, n, n)
     const team = this.d.players.map((p) => ({ id: p.id, name: p.name }))
-    // Cuenta para el ranking solo si el nonograma salió de una semilla aleatoria y son de 2 a 4 jugadores
-    const ranked = random && isRankSize(n) && team.length >= PLAYERS_MIN
+    // Cuenta para el ranking solo si el nonograma lo generó el servidor y son de 2 a 4 jugadores
+    const ranked = serverMade && team.length >= PLAYERS_MIN
     const game: Game = {
       size: n, rows, cols, cells: new Array(n * n).fill(0), owners: new Array(n * n).fill(0),
       startedAt: now + COUNTDOWN_MS, doneAt: null, rowOk: [], colOk: [],

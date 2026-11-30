@@ -3,6 +3,7 @@
  * El Durable Object `Ranking` (index.js) solo guarda las listas y llama a estas funciones.
  */
 import { gridClues } from '../../src/lib/nonogram'
+import { densityRange } from '../../src/lib/generator'
 import { decodeSeed } from '../../src/lib/seed'
 import { RANK_TOP, boardKey, isCoopPlayers, isRankSize } from '../../src/lib/rankProtocol'
 import type { RankEntry, RankPlayer } from '../../src/lib/rankProtocol'
@@ -21,8 +22,19 @@ export function insertEntry(list: RankEntry[], e: RankEntry, top = RANK_TOP): { 
   return { list: next, rank: idx + 1 }
 }
 
-/** Tiempo mínimo creíble para pintar `filled` celdas (filtra scripts y envíos truchos; un humano no llega ni cerca). */
-export const minSoloMs = (filled: number) => Math.max(1500, filled * 25)
+/**
+ * Tiempo mínimo creíble para pintar `filled` celdas (filtra scripts y envíos truchos; un humano no llega ni cerca).
+ * 80 ms por celda pintada, con un piso de 3 s: un 30×30 (≈650 celdas) no puede anotarse en menos de ~52 s.
+ */
+export const minSoloMs = (filled: number) => Math.max(3000, filled * 80)
+
+/**
+ * Densidad mínima (0–1) de pintado para que una imagen cuente en el ranking. Los nonogramas que genera el servidor
+ * nacen con `densityRange(size)[0]` o más (la reparación por lógica puede restar unas pocas celdas, de ahí el margen).
+ * Evita imágenes casi vacías, que se resuelven en un instante.
+ */
+export const minRankDensity = (size: number) => Math.max(0.3, densityRange(size)[0] - 0.08)
+export const densityOk = (filled: number, size: number) => filled >= Math.ceil(minRankDensity(size) * size * size)
 
 export type SoloCheck = { ok: true; size: number; filled: number } | { ok: false; reason: string }
 
@@ -43,6 +55,7 @@ export function checkSolo(seed: unknown, cells: unknown, elapsedMs: number): Sol
   const same = (a: number[][], b: number[][]) => a.length === b.length && a.every((l, i) => l.length === b[i].length && l.every((v, j) => v === b[i][j]))
   if (!same(want.rows, got.rows) || !same(want.cols, got.cols)) return { ok: false, reason: 'El tablero no está resuelto.' }
   const filled = d.cells.reduce((a, b) => a + b, 0)
+  if (!densityOk(filled, n)) return { ok: false, reason: 'Esa semilla no es válida para el ranking.' }
   if (elapsedMs < minSoloMs(filled)) return { ok: false, reason: 'Tiempo no válido.' }
   return { ok: true, size: n, filled }
 }
@@ -58,8 +71,17 @@ export interface KV {
 
 /** Una partida en solitario sin terminar caduca a las 6 horas */
 export const RUN_MAX_AGE_MS = 6 * 60 * 60_000
+/** Mínimo entre dos pedidos de nonograma nuevo del mismo jugador (evita pedir sin parar hasta que salga uno fácil) */
+export const NEW_RUN_GAP_MS = 1500
 
 export type Reply = { status: number; body: Record<string, unknown> }
+
+/** Partida en solitario: `at` es null hasta que el jugador avisa que terminó la cuenta regresiva */
+interface Run {
+  seed: string
+  at: number | null
+  issued?: number
+}
 
 /** Listas de mejores tiempos y partidas en solitario en curso. Un solo objeto atiende todo, así que no hay carreras. */
 export class RankingStore {
@@ -75,15 +97,33 @@ export class RankingStore {
     return r.rank
   }
 
-  /** Empieza a contar el tiempo de una partida en solitario (reemplaza la anterior del mismo jugador). */
-  async startRun(user: RankPlayer, seed: string, now: number): Promise<void> {
-    await this.kv.put(`run:${user.id}`, { seed, at: now })
+  /**
+   * Paso 1 de una partida en solitario: el SERVIDOR elige el nonograma (`makeSeed`), no el jugador. Reemplaza la partida
+   * anterior del mismo jugador. El tiempo todavía no corre: empieza con `startRun`.
+   */
+  async newRun(user: RankPlayer, size: unknown, now: number, makeSeed: (size: number) => string): Promise<Reply> {
+    if (!isRankSize(size)) return { status: 400, body: { ok: false, reason: 'Ese tamaño no tiene ranking.' } }
+    const prev = await this.kv.get<Run>(`run:${user.id}`)
+    const last = prev ? (prev.issued ?? prev.at ?? 0) : 0
+    if (prev && now - last < NEW_RUN_GAP_MS) return { status: 429, body: { ok: false, reason: 'Esperá un momento.' } }
+    const seed = makeSeed(size)
+    await this.kv.put(`run:${user.id}`, { seed, at: null, issued: now } satisfies Run)
+    return { status: 200, body: { ok: true, seed } }
+  }
+
+  /** Paso 2: la página avisa que terminó la cuenta regresiva y el servidor empieza a medir. Solo una vez por partida. */
+  async startRun(user: RankPlayer, now: number): Promise<Reply> {
+    const run = await this.kv.get<Run>(`run:${user.id}`)
+    if (!run) return { status: 409, body: { ok: false, reason: 'No hay una partida pedida.' } }
+    if (run.at !== null && run.at !== undefined) return { status: 409, body: { ok: false, reason: 'La partida ya empezó.' } }
+    await this.kv.put(`run:${user.id}`, { ...run, at: now })
+    return { status: 200, body: { ok: true } }
   }
 
   /** Termina la partida: el tiempo lo mide el servidor (desde startRun) y el tablero se valida contra la semilla. */
   async finishRun(user: RankPlayer, cells: unknown, now: number): Promise<Reply> {
-    const run = await this.kv.get<{ seed: string; at: number }>(`run:${user.id}`)
-    if (!run) return { status: 409, body: { ok: false, reason: 'No hay una partida en curso.' } }
+    const run = await this.kv.get<Run>(`run:${user.id}`)
+    if (!run || run.at === null || run.at === undefined) return { status: 409, body: { ok: false, reason: 'No hay una partida en curso.' } }
     await this.kv.delete(`run:${user.id}`)
     const elapsed = now - run.at
     if (elapsed > RUN_MAX_AGE_MS) return { status: 409, body: { ok: false, reason: 'La partida venció.' } }
@@ -105,6 +145,9 @@ export class RankingStore {
     ) {
       return { status: 400, body: { ok: false } }
     }
+    // La sala ya lo comprobó, pero se vuelve a validar acá: densidad de la imagen y un tiempo creíble para ese equipo
+    const filled = d.cells.reduce((a, b) => a + b, 0)
+    if (!densityOk(filled, d.size) || t < minSoloMs(filled) / players.length) return { status: 400, body: { ok: false } }
     const entry: RankEntry = {
       t: Math.round(t), seed: r.seed as string, size: r.size, at: typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : now,
       players: players.map((p) => ({ id: p.id.slice(0, 40), name: p.name.slice(0, 40) })),

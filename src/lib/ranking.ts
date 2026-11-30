@@ -20,13 +20,31 @@ export async function fetchBoard(kind: RankKind, size: number, players: number, 
   }
 }
 
-/** Avisa al servidor que empezó una partida en solitario con semilla aleatoria (él mide el tiempo desde acá). */
-export async function rankStart(token: string, seed: string): Promise<boolean> {
+/**
+ * Pide al servidor un nonograma aleatorio para jugar en solitario con ranking: la semilla la elige él, no la página.
+ * null = no se pudo (sin red, sin sesión o pidió demasiado seguido).
+ */
+export async function rankNew(token: string, size: number): Promise<string | null> {
+  try {
+    const res = await fetch(`${ROOMS_URL}/rank/solo/new`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ size }),
+    })
+    if (!res.ok) return null
+    const d = (await res.json()) as { ok?: boolean; seed?: unknown }
+    return d.ok && typeof d.seed === 'string' ? d.seed : null
+  } catch {
+    return null
+  }
+}
+
+/** Avisa al servidor que terminó la cuenta regresiva de la partida pedida con `rankNew` (él mide el tiempo desde acá). */
+export async function rankStart(token: string): Promise<boolean> {
   try {
     const res = await fetch(`${ROOMS_URL}/rank/solo/start`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ seed }),
+      headers: { Authorization: `Bearer ${token}` },
     })
     return res.ok
   } catch {

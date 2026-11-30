@@ -3,6 +3,7 @@ import Lobby from './Lobby'
 import RoomGame from './RoomGame'
 import { useRoom } from '../lib/roomClient'
 import { generatePuzzle } from '../lib/generator'
+import { isRankSize } from '../lib/rankProtocol'
 import { decodeSeed } from '../lib/seed'
 
 interface Props {
@@ -12,8 +13,8 @@ interface Props {
   onLeave: () => void
   /** Semilla con la que el anfitrión quiere jugar (viene de un récord del ranking): ya aparece cargada en el lobby */
   initialSeed?: string | null
-  /** Se completó el nonograma en equipo (ms) */
-  onDone: (size: number, ms: number) => void
+  /** Se completó el nonograma en equipo (ms). `startedAt` identifica la partida: al reentrar a una sala terminada llega de nuevo. */
+  onDone: (size: number, ms: number, startedAt: number) => void
 }
 
 /** Una sala ya abierta: conexión, lobby o partida según la fase. */
@@ -27,12 +28,15 @@ export default function RoomScreen({ code, token, meId, onLeave, initialSeed, on
     const g = room?.game
     if (room?.phase === 'done' && g?.doneAt && reported.current !== g.startedAt) {
       reported.current = g.startedAt
-      onDone(g.size, g.doneAt - g.startedAt)
+      onDone(g.size, g.doneAt - g.startedAt, g.startedAt)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room?.phase, room?.game?.doneAt])
 
-  /** Empieza la partida: con la semilla cargada, o con un nonograma aleatorio nuevo (solo esos cuentan para el ranking) */
+  /**
+   * Empieza la partida: con la semilla cargada, o con un nonograma aleatorio nuevo. En los tamaños con ranking el
+   * aleatorio lo genera el servidor (solo esos cuentan para el ranking); en los demás (40×40, 50×50) se genera acá.
+   */
   const start = (seed?: string) => {
     if (!room) return
     const loaded = seed ? decodeSeed(seed) : null
@@ -40,6 +44,7 @@ export default function RoomScreen({ code, token, meId, onLeave, initialSeed, on
     setStarting(true)
     // Se deja pintar el aviso antes de generar (en 50×50 puede tardar un momento)
     setTimeout(() => {
+      if (!loaded && isRankSize(room.config.size)) return send({ t: 'start', random: true })
       const solution = loaded ? loaded.cells : generatePuzzle(room.config.size).solution
       send({ t: 'start', solution: Array.from(solution, (v) => (v ? '1' : '0')).join(''), random: !loaded })
     }, 30)
