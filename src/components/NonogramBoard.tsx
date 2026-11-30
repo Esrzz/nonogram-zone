@@ -128,7 +128,7 @@ const ClueLine = memo(function ClueLine({ clue, mask, axis, idx, side, onToggle 
  * Indicador flotante del trazo. Su posición se mueve directo en el DOM (ver `move`): así el tablero no se vuelve a
  * dibujar en cada movimiento del mouse, solo cuando cambia el número que muestra.
  */
-const StrokeTip = memo(function StrokeTip({ text, elRef, x, y }: { text: string; elRef: React.RefObject<HTMLDivElement | null>; x: number; y: number }) {
+const StrokeTip = memo(function StrokeTip({ text, elRef, x, y }: { text: string; elRef: React.Ref<HTMLDivElement>; x: number; y: number }) {
   return createPortal(
     <div ref={elRef} className="ng-tip" style={{ left: x, top: y }} aria-hidden="true">
       {text}
