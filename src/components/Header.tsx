@@ -8,6 +8,10 @@ interface Props {
   avatar: string | null
   /** Perfiles de la comunidad, para el buscador */
   members: { id: string; name: string; avatar: string | null }[]
+  /** Abrir el perfil de alguien elegido en el buscador */
+  onOpenProfile: (m: { id: string; name: string; avatar: string | null }) => void
+  /** Abrir el perfil propio (solo con sesión iniciada) */
+  onMyProfile?: () => void
   onLogout: () => void
   onSettings: () => void
   /** Volver al menú (crear / resolver) */
@@ -16,7 +20,7 @@ interface Props {
   player?: ReactNode
 }
 
-export default function Header({ name, avatar, members, onLogout, onSettings, onMenu, player }: Props) {
+export default function Header({ name, avatar, members, onOpenProfile, onMyProfile, onLogout, onSettings, onMenu, player }: Props) {
   // Desplegable del perfil: se cierra al tocar afuera o con Escape
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
@@ -44,7 +48,7 @@ export default function Header({ name, avatar, members, onLogout, onSettings, on
             Menú
           </button>
         )}
-        <ProfileSearch members={members} />
+        <ProfileSearch members={members} onOpen={onOpenProfile} />
         <button className="topbar-settings" onClick={onSettings} aria-label="Configuraciones">
           ⚙
         </button>
@@ -56,6 +60,11 @@ export default function Header({ name, avatar, members, onLogout, onSettings, on
           </button>
           {open && (
             <div className="profile-menu" role="menu">
+              {onMyProfile && (
+                <button type="button" role="menuitem" className="profile-item" onClick={() => { setOpen(false); onMyProfile() }}>
+                  Mi perfil
+                </button>
+              )}
               <button type="button" role="menuitem" className="profile-item" onClick={() => { setOpen(false); onLogout() }}>
                 Cambiar perfil
               </button>

@@ -1,8 +1,8 @@
 import { ROOMS_URL } from './roomClient'
 import { blobImage, mulberry32 } from './generator'
 import { encodeSeed } from './seed'
-import { RANK_TOP } from './rankProtocol'
-import type { RankEntry, RankKind } from './rankProtocol'
+import { ELO_START, RANK_SIZES, RANK_TOP } from './rankProtocol'
+import type { ProfileBest, RankEntry, RankKind, RankProfile } from './rankProtocol'
 
 /** Trae la lista de un tablero (ya ordenada). null = no se pudo (sin red o servidor caído). */
 export async function fetchBoard(kind: RankKind, size: number, players: number, signal?: AbortSignal): Promise<RankEntry[] | null> {
@@ -18,6 +18,31 @@ export async function fetchBoard(kind: RankKind, size: number, players: number, 
   } catch {
     return null
   }
+}
+
+/** Trae el perfil de un jugador. null = no se pudo (sin red o servidor caído). */
+export async function fetchProfile(id: string, signal?: AbortSignal): Promise<RankProfile | null> {
+  if (rankMock() !== null) return mockProfile(id)
+  try {
+    const res = await fetch(`${ROOMS_URL}/rank/profile?${new URLSearchParams({ id })}`, { signal })
+    if (!res.ok) return null
+    const d = (await res.json()) as Partial<RankProfile>
+    if (!d || typeof d.id !== 'string' || !d.solved || !Array.isArray(d.best)) return null
+    return { id: d.id, name: d.name ?? null, solved: d.solved, best: d.best, elo: d.elo ?? { value: ELO_START, games: 0 } }
+  } catch {
+    return null
+  }
+}
+
+/** Perfil de mentira para probar la pantalla con datos de prueba (?rankmock) */
+function mockProfile(id: string): RankProfile {
+  const best: ProfileBest[] = RANK_SIZES.slice(0, 4).map((size) => {
+    const e = mockBoard('solo', size, 1, 5)[0]
+    return { kind: 'solo', size, players: 1, t: e.t, seed: e.seed, at: e.at }
+  })
+  const c = mockBoard('coop', 10, 2, 5)[0]
+  best.push({ kind: 'coop', size: 10, players: 2, t: c.t, seed: c.seed, at: c.at })
+  return { id, name: null, solved: { solo: 12, coop: 3 }, best, elo: { value: ELO_START, games: 0 } }
 }
 
 /**

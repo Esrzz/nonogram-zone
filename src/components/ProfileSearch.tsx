@@ -9,16 +9,17 @@ interface Member {
 
 interface Props {
   members: Member[]
+  /** Abrir el perfil de la persona elegida */
+  onOpen: (m: Member) => void
 }
 
 /** Para comparar sin mayúsculas ni acentos */
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
 /**
- * "Buscar perfil": un buscador de jugadores. Por ahora solo muestra las coincidencias; en el futuro, al elegir una,
- * se va a poder ver el perfil de esa persona.
+ * "Buscar perfil": un buscador de jugadores. Al elegir una coincidencia (click o Enter sobre la primera) se abre su perfil.
  */
-export default function ProfileSearch({ members }: Props) {
+export default function ProfileSearch({ members, onOpen }: Props) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const found = useMemo(() => {
@@ -26,6 +27,12 @@ export default function ProfileSearch({ members }: Props) {
     if (!t) return []
     return members.filter((m) => plain(m.name).includes(t)).slice(0, 6)
   }, [q, members])
+
+  const pick = (m: Member) => {
+    setOpen(false)
+    setQ('')
+    onOpen(m)
+  }
 
   return (
     <div className="psearch" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
@@ -38,7 +45,10 @@ export default function ProfileSearch({ members }: Props) {
         autoComplete="off"
         onChange={(e) => { setQ(e.target.value); setOpen(true) }}
         onFocus={() => setOpen(true)}
-        onKeyDown={(e) => { if (e.key === 'Escape') { setOpen(false); (e.target as HTMLInputElement).blur() } }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') { setOpen(false); (e.target as HTMLInputElement).blur() }
+          if (e.key === 'Enter' && found[0]) pick(found[0])
+        }}
       />
       {open && q.trim() && (
         <ul className="psearch-list" role="listbox" aria-label="Perfiles encontrados">
@@ -46,10 +56,11 @@ export default function ProfileSearch({ members }: Props) {
             <li className="psearch-empty muted">No hay perfiles con ese nombre.</li>
           ) : (
             found.map((m) => (
-              // Todavía no hace nada: más adelante abrirá el perfil de esa persona
-              <li key={m.id} role="option" aria-selected={false} aria-disabled="true" className="psearch-item" title="Pronto vas a poder ver su perfil">
-                <Avatar name={m.name} src={m.avatar} size={24} />
-                <span>{m.name}</span>
+              <li key={m.id} role="option" aria-selected={false}>
+                <button type="button" className="psearch-item" onClick={() => pick(m)} title={`Ver el perfil de ${m.name}`}>
+                  <Avatar name={m.name} src={m.avatar} size={24} />
+                  <span>{m.name}</span>
+                </button>
               </li>
             ))
           )}

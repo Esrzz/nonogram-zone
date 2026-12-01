@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeSeed, encodeSeed, seedToPuzzle } from './seed'
+import { decodeSeed, encodeSeed, seedToPuzzle, shortSeed } from './seed'
 import { generatePuzzle, mulberry32 } from './generator'
 
 describe('semillas', () => {
@@ -18,5 +18,16 @@ describe('semillas', () => {
     const seed = encodeSeed([1, 0, 0, 1], 2)
     expect(decodeSeed(`  ${seed.slice(0, 5)}\n${seed.slice(5)} `)).not.toBeNull()
     for (const bad of ['', 'hola', 'NZ1-5-', 'NZ1-1-AA', 'NZ2-5-AAAA', 'NZ1-5-AAAA', encodeSeed([0, 0, 0, 0], 2)]) expect(decodeSeed(bad)).toBeNull()
+  })
+
+  it('shortSeed resume las semillas largas y deja completas las cortas', () => {
+    const big = encodeSeed(generatePuzzle(30, mulberry32(3)).solution, 30)
+    expect(big.length).toBeGreaterThan(100)
+    const short = shortSeed(big)
+    expect(short).toHaveLength(7) // 6 caracteres + …
+    expect(short.endsWith('…')).toBe(true)
+    expect(big).toContain(short.slice(0, 6))
+    expect(shortSeed('NZ1-5-AbCdEf')).toBe('AbCdEf')
+    expect(shortSeed('NZ1-30-AbCdEfGh', 4)).toBe('AbCd…')
   })
 })

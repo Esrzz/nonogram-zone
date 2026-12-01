@@ -5,8 +5,8 @@
 import { gridClues } from '../../src/lib/nonogram'
 import { densityRange } from '../../src/lib/generator'
 import { decodeSeed } from '../../src/lib/seed'
-import { RANK_TOP, boardKey, isCoopPlayers, isRankSize } from '../../src/lib/rankProtocol'
-import type { RankEntry, RankPlayer } from '../../src/lib/rankProtocol'
+import { COOP_RANK_PLAYERS, ELO_START, RANK_SIZES, RANK_TOP, boardKey, isCoopPlayers, isRankSize } from '../../src/lib/rankProtocol'
+import type { ProfileBest, RankEntry, RankPlayer, RankProfile } from '../../src/lib/rankProtocol'
 
 /**
  * Inserta un tiempo en la lista (ordenada de menor a mayor). Ante un empate queda después del que ya estaba.
@@ -83,12 +83,65 @@ interface Run {
   issued?: number
 }
 
+/** Estadísticas guardadas de un jugador: cantidad de resueltos y mejor tiempo por tablero (clave = boardKey) */
+interface UserRec {
+  name: string
+  solo: number
+  coop: number
+  best: Record<string, { t: number; seed: string; at: number }>
+}
+
+/** Todas las claves de tablero que existen (para recorrerlas) */
+const allBoards = (): { key: string; kind: 'solo' | 'coop'; size: number; players: number }[] => [
+  ...RANK_SIZES.map((size) => ({ key: boardKey('solo', size), kind: 'solo' as const, size, players: 1 })),
+  ...COOP_RANK_PLAYERS.flatMap((players) => RANK_SIZES.map((size) => ({ key: boardKey('coop', size, players), kind: 'coop' as const, size, players }))),
+]
+
 /** Listas de mejores tiempos y partidas en solitario en curso. Un solo objeto atiende todo, así que no hay carreras. */
 export class RankingStore {
   constructor(private kv: KV) {}
 
   async board(key: string): Promise<RankEntry[]> {
     return (await this.kv.get<RankEntry[]>(`b:${key}`)) ?? []
+  }
+
+  /**
+   * Estadísticas de un jugador. Si todavía no tiene registro propio, se arman con lo que ya figura en las listas
+   * (los tiempos anotados antes de que existieran los perfiles).
+   */
+  private async rec(id: string, name: string): Promise<UserRec> {
+    const saved = await this.kv.get<UserRec>(`u:${id}`)
+    if (saved) return saved
+    const r: UserRec = { name, solo: 0, coop: 0, best: {} }
+    for (const b of allBoards()) {
+      for (const e of await this.board(b.key)) {
+        if (!e.players.some((p) => p.id === id)) continue
+        r[b.kind]++
+        if (!r.best[b.key] || e.t < r.best[b.key].t) r.best[b.key] = { t: e.t, seed: e.seed, at: e.at }
+      }
+    }
+    return r
+  }
+
+  /** Suma una partida resuelta (ya validada) al registro del jugador y lo guarda */
+  private async credit(r: UserRec, id: string, name: string, kind: 'solo' | 'coop', key: string, e: { t: number; seed: string; at: number }): Promise<void> {
+    r.name = name
+    r[kind]++
+    if (!r.best[key] || e.t < r.best[key].t) r.best[key] = { t: e.t, seed: e.seed, at: e.at }
+    await this.kv.put(`u:${id}`, r)
+  }
+
+  /** Perfil público de un jugador (vacío si nunca jugó una partida rankeada) */
+  async profile(id: string): Promise<RankProfile> {
+    const r = await this.rec(id, '')
+    const boards = new Map(allBoards().map((b) => [b.key, b]))
+    const best: ProfileBest[] = []
+    for (const [key, v] of Object.entries(r.best)) {
+      const b = boards.get(key)
+      if (b) best.push({ kind: b.kind, size: b.size, players: b.players, t: v.t, seed: v.seed, at: v.at })
+    }
+    best.sort((a, b) => (a.kind === b.kind ? a.players - b.players || a.size - b.size : a.kind === 'solo' ? -1 : 1))
+    return { id, name: r.name || null, solved: { solo: r.solo, coop: r.coop }, best, elo: { value: ELO_START, games: 0 } }
   }
 
   private async add(key: string, entry: RankEntry): Promise<number | null> {
@@ -130,7 +183,11 @@ export class RankingStore {
     const check = checkSolo(run.seed, cells, elapsed)
     if (!check.ok) return { status: 400, body: check }
     const entry: RankEntry = { t: elapsed, seed: run.seed, size: check.size, players: [{ id: user.id, name: user.name }], at: now }
-    return { status: 200, body: { ok: true, ms: elapsed, rank: await this.add(boardKey('solo', check.size), entry) } }
+    const key = boardKey('solo', check.size)
+    const mine = await this.rec(user.id, user.name) // antes de anotar, para no contar dos veces esta partida si se arma desde las listas
+    const rank = await this.add(key, entry)
+    await this.credit(mine, user.id, user.name, 'solo', key, entry)
+    return { status: 200, body: { ok: true, ms: elapsed, rank } }
   }
 
   /** Anota el tiempo de una partida cooperativa (lo manda la sala al terminar; se vuelve a validar acá). */
@@ -152,6 +209,10 @@ export class RankingStore {
       t: Math.round(t), seed: r.seed as string, size: r.size, at: typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : now,
       players: players.map((p) => ({ id: p.id.slice(0, 40), name: p.name.slice(0, 40) })),
     }
-    return { status: 200, body: { ok: true, rank: await this.add(boardKey('coop', r.size, players.length), entry) } }
+    const key = boardKey('coop', r.size, players.length)
+    const recs = await Promise.all(entry.players.map((p) => this.rec(p.id, p.name)))
+    const rank = await this.add(key, entry)
+    for (let i = 0; i < recs.length; i++) await this.credit(recs[i], entry.players[i].id, entry.players[i].name, 'coop', key, entry)
+    return { status: 200, body: { ok: true, rank } }
   }
 }

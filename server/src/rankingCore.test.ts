@@ -230,3 +230,76 @@ describe('RankingStore', () => {
     expect(board[0].t).toBe(100_000 - 129 * 10)
   })
 })
+
+describe('perfiles', () => {
+  it('un jugador sin partidas rankeadas tiene el perfil vacío y Elo inicial', async () => {
+    const st = new RankingStore(memory())
+    expect(await st.profile('nadie')).toEqual({ id: 'nadie', name: null, solved: { solo: 0, coop: 0 }, best: [], elo: { value: 1000, games: 0 } })
+  })
+
+  it('cuenta los resueltos en solitario y guarda el mejor tiempo por tamaño', async () => {
+    const st = new RankingStore(memory())
+    const a = puzzle(10, 1)
+    const b = puzzle(10, 2)
+    const c = puzzle(5, 3)
+    await begin(st, ana, a.seed, 0)
+    await st.finishRun(ana, a.solved, 90_000)
+    await st.newRun(ana, 10, 100_000, () => b.seed)
+    await st.startRun(ana, 100_000)
+    await st.finishRun(ana, b.solved, 160_000) // 60 s: mejor
+    await st.newRun(ana, 5, 200_000, () => c.seed)
+    await st.startRun(ana, 200_000)
+    await st.finishRun(ana, c.solved, 230_000)
+    const p = await st.profile('a')
+    expect(p.name).toBe('Ana')
+    expect(p.solved).toEqual({ solo: 3, coop: 0 })
+    expect(p.best.map((x) => [x.kind, x.size, x.t])).toEqual([['solo', 5, 30_000], ['solo', 10, 60_000]])
+    expect(p.best[1].seed).toBe(b.seed)
+  })
+
+  it('un tiempo que no entra al top igual cuenta como resuelto y como mejor propio', async () => {
+    const st = new RankingStore(memory())
+    const { seed } = puzzle(10)
+    for (let i = 0; i < RANK_TOP; i++) await st.addCoop({ t: 1000 * 1000 + i, seed, size: 10, players: [beto, { id: 'c', name: 'Cami' }], at: i }, 5)
+    const lento = { t: 2_000_000, seed, size: 10, players: [ana, beto], at: 9 }
+    expect((await st.addCoop(lento, 5)).body).toEqual({ ok: true, rank: null }) // no entra al top 100
+    const p = await st.profile('a')
+    expect(p.solved.coop).toBe(1)
+    expect(p.best).toMatchObject([{ kind: 'coop', players: 2, size: 10, t: 2_000_000 }])
+  })
+
+  it('cooperativo: la partida se suma a todos los del equipo', async () => {
+    const st = new RankingStore(memory())
+    const { seed } = puzzle(10)
+    await st.addCoop({ t: 90_000, seed, size: 10, players: [ana, beto], at: 1 }, 5)
+    await st.addCoop({ t: 50_000, seed, size: 10, players: [ana, beto, { id: 'c', name: 'Cami' }], at: 2 }, 5)
+    const a = await st.profile('a')
+    expect(a.solved).toEqual({ solo: 0, coop: 2 })
+    expect(a.best.map((x) => [x.players, x.t])).toEqual([[2, 90_000], [3, 50_000]])
+    expect((await st.profile('c')).solved.coop).toBe(1)
+  })
+
+  it('las partidas rechazadas no cuentan', async () => {
+    const st = new RankingStore(memory())
+    const { seed, solved } = puzzle(10)
+    await begin(st, ana, seed, 0)
+    await st.finishRun(ana, solved.replace('1', '0'), 60_000) // sin resolver
+    await st.addCoop({ t: 100, seed, size: 10, players: [ana, beto], at: 1 }, 5) // tiempo imposible
+    expect((await st.profile('a')).solved).toEqual({ solo: 0, coop: 0 })
+  })
+
+  it('arma el perfil con lo anotado antes de que existieran los perfiles y no cuenta dos veces', async () => {
+    const kv = memory()
+    const { seed, solved } = puzzle(10)
+    // lista vieja: Ana ya tenía dos tiempos sin registro de perfil
+    kv.data.set('b:solo:10', [entry(40_000, 1, ana), entry(70_000, 2, ana)].map((e) => ({ ...e, seed, size: 10 })))
+    const st = new RankingStore(kv)
+    expect((await st.profile('a')).solved.solo).toBe(2)
+    expect((await st.profile('a')).best[0].t).toBe(40_000)
+    await begin(st, ana, seed, 0)
+    await st.finishRun(ana, solved, 60_000)
+    const p = await st.profile('a')
+    expect(p.solved.solo).toBe(3) // 2 viejos + el nuevo, sin duplicar
+    expect(p.best[0].t).toBe(40_000)
+  })
+})

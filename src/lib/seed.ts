@@ -43,3 +43,13 @@ export function seedToPuzzle(seed: string): Puzzle {
   const logic = d.size <= 25 ? (() => { const r = solve(rows, cols, { maxNodes: 5000 }); return !r.aborted && r.count === 1 && r.logicOnly })() : !logicSolve(rows, cols)?.includes(-1)
   return { size: d.size, solution: d.cells, rows, cols, logic }
 }
+
+/**
+ * Semilla resumida para mostrar en listas: los primeros caracteres de la imagen y "…" (el tamaño ya se muestra aparte).
+ * Los tableros grandes tienen semillas de cientos de caracteres; una semilla corta se devuelve completa.
+ */
+export function shortSeed(seed: string, chars = 6): string {
+  const m = /^NZ1-\d{1,3}-(.+)$/.exec(seed.trim())
+  const payload = m ? m[1] : seed.trim()
+  return payload.length > chars ? `${payload.slice(0, chars)}…` : payload
+}

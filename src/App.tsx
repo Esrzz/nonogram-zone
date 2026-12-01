@@ -9,6 +9,7 @@ import RoomScreen from './components/RoomScreen'
 import NonogramBoard from './components/NonogramBoard'
 import type { Cell } from './components/NonogramBoard'
 import RankingModal from './components/RankingModal'
+import ProfileModal from './components/ProfileModal'
 import SolvePanel from './components/SolvePanel'
 import PasswordModal from './components/PasswordModal'
 import HistoryPanel from './components/HistoryPanel'
@@ -83,6 +84,10 @@ export default function App() {
   const [pwModal, setPwModal] = useState<'create' | 'change' | null>(null)
   // Ranking: ventana, semilla de un récord cooperativo que se quiere intentar, y qué pasó al anotar el tiempo en solitario
   const [rankingOpen, setRankingOpen] = useState(false)
+  // Perfil de un jugador (desde el buscador, el ranking o el desplegable del perfil)
+  const [profileView, setProfileView] = useState<{ id: string; name: string; avatar: string | null } | null>(null)
+  const openProfile = (p: { id: string; name: string; avatar?: string | null }) =>
+    setProfileView({ id: p.id, name: p.name, avatar: p.avatar ?? members.find((m) => m.id === p.id)?.avatar ?? null })
   const [pendingSeed, setPendingSeed] = useState<string | null>(null)
   const [rankNote, setRankNote] = useState<string | null>(null)
   const runRef = useRef<Promise<boolean>>(Promise.resolve(false))
@@ -296,6 +301,8 @@ export default function App() {
             name={profile.name}
             avatar={profile.avatar}
             members={members}
+            onOpenProfile={openProfile}
+            onMyProfile={session ? () => openProfile({ id: session.id, name: profile.name, avatar: profile.avatar }) : undefined}
             onSettings={() => setSettingsOpen(true)}
             player={<MusicSlot />}
             onMenu={screen === 'menu' ? undefined : () => setScreen('menu')}
@@ -496,6 +503,7 @@ export default function App() {
         <RankingModal
           members={members}
           onClose={() => setRankingOpen(false)}
+          onOpenProfile={openProfile}
           onPlaySolo={(seed) => {
             setRankingOpen(false)
             loadSeed(seed)
@@ -507,6 +515,15 @@ export default function App() {
             setMultiErr(null)
             setScreen('multi')
           }}
+        />
+      )}
+      {profileView && (
+        <ProfileModal
+          id={profileView.id}
+          name={profileView.name}
+          avatar={profileView.avatar}
+          localSolved={session?.id === profileView.id ? history.length : undefined}
+          onClose={() => setProfileView(null)}
         />
       )}
       {settingsOpen && (

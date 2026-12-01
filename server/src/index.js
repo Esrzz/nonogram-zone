@@ -4,6 +4,7 @@
 //   GET  /rooms/<CÓDIGO>/ws  -> WebSocket de la sala; el primer mensaje es { t: "hello", token }
 //   GET  /rank?kind=solo&size=10            -> top 100 de tiempos en solitario ({ entries })
 //   GET  /rank?kind=coop&players=2&size=10  -> top 100 de tiempos cooperativos
+//   GET  /rank/profile?id=<id>              -> perfil de un jugador: resueltos, mejores tiempos y Elo
 //   POST /rank/solo/new    { size }         -> el servidor elige un nonograma aleatorio y devuelve { seed } (con sesión)
 //   POST /rank/solo/start                   -> avisa que terminó la cuenta regresiva: desde acá el servidor mide el tiempo
 //   POST /rank/solo/finish { cells }        -> termina la partida: el servidor valida el tablero y anota el tiempo
@@ -16,7 +17,7 @@
 import { RoomCore } from './roomCore.ts'
 import { RankingStore } from './rankingCore.ts'
 import { CODE_ALPHABET, CODE_LEN, isRoomCode } from '../../src/lib/roomProtocol.ts'
-import { boardKey, isCoopPlayers, isRankSize } from '../../src/lib/rankProtocol.ts'
+import { boardKey, isCoopPlayers, isProfileId, isRankSize } from '../../src/lib/rankProtocol.ts'
 import { encodeSeed } from '../../src/lib/seed.ts'
 import { generatePuzzle } from '../../src/lib/generator.ts'
 
@@ -113,6 +114,12 @@ export default {
         const players = Number(url.searchParams.get('players') ?? 1)
         if (!isRankSize(size) || (kind !== 'solo' && !(kind === 'coop' && isCoopPlayers(players)))) return json({ error: 'Pedido inválido' }, 400)
         return ranking(env).fetch(`https://rank/board?key=${encodeURIComponent(boardKey(kind, size, players))}`)
+      }
+
+      if (url.pathname === '/rank/profile' && request.method === 'GET') {
+        const id = url.searchParams.get('id')
+        if (!isProfileId(id)) return json({ error: 'Pedido inválido' }, 400)
+        return ranking(env).fetch(`https://rank/profile?id=${encodeURIComponent(id)}`)
       }
 
       if (url.pathname === '/rank/solo/new' && request.method === 'POST') {
@@ -318,6 +325,10 @@ export class Ranking {
     const url = new URL(request.url)
 
     if (url.pathname === '/board') return json({ entries: await this.store.board(url.searchParams.get('key') ?? '') })
+    if (url.pathname === '/profile') {
+      const id = url.searchParams.get('id')
+      return isProfileId(id) ? json(await this.store.profile(id)) : json({ error: 'Pedido inválido' }, 400)
+    }
 
     const body = await request.json()
     // Solitario: el servidor elige el nonograma y mide el tiempo desde que la página avisa que arrancó (tras la cuenta regresiva)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Avatar from './Avatar'
 import { fetchBoard, fmtRank, rankMock } from '../lib/ranking'
+import SeedChip from './SeedChip'
 import { COOP_RANK_PLAYERS, RANK_SIZES } from '../lib/rankProtocol'
 import type { RankEntry, RankKind } from '../lib/rankProtocol'
 
@@ -8,6 +9,8 @@ interface Props {
   /** Perfiles de la comunidad, para mostrar el avatar de cada jugador */
   members: { id: string; name: string; avatar: string | null }[]
   onClose: () => void
+  /** Abrir el perfil de un jugador (click en su nombre) */
+  onOpenProfile: (p: { id: string; name: string }) => void
   /** Probar en solitario la semilla de un récord (no cuenta para el ranking) */
   onPlaySolo: (seed: string) => void
   /** Crear una sala cooperativa con la semilla de un récord ya cargada */
@@ -21,14 +24,13 @@ const MEDAL = ['🥇', '🥈', '🥉']
  * cuando haya partidas rankeds. Solo cuentan los nonogramas de semilla aleatoria; cada récord muestra su semilla y se
  * puede volver a intentar con ella.
  */
-export default function RankingModal({ members, onClose, onPlaySolo, onPlayCoop }: Props) {
+export default function RankingModal({ members, onClose, onOpenProfile, onPlaySolo, onPlayCoop }: Props) {
   const [tab, setTab] = useState<'times' | 'points'>('times')
   const [mode, setMode] = useState<RankKind>('solo')
   const [size, setSize] = useState<number>(10)
   const [players, setPlayers] = useState<number>(2)
   const [entries, setEntries] = useState<RankEntry[] | null>(null)
   const [failed, setFailed] = useState(false)
-  const [copied, setCopied] = useState<number | null>(null)
   const mock = rankMock() !== null
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -52,15 +54,6 @@ export default function RankingModal({ members, onClose, onPlaySolo, onPlayCoop 
     return () => ctrl.abort()
   }, [tab, mode, size, players])
 
-  const copy = async (seed: string, i: number) => {
-    try {
-      await navigator.clipboard.writeText(seed)
-      setCopied(i)
-      setTimeout(() => setCopied((c) => (c === i ? null : c)), 1500)
-    } catch {
-      /* sin permiso: se copia a mano desde el texto */
-    }
-  }
   const avatarOf = (id: string) => members.find((m) => m.id === id)?.avatar ?? null
 
   return (
@@ -126,16 +119,15 @@ export default function RankingModal({ members, onClose, onPlaySolo, onPlayCoop 
                       <span className="rk-pos">{i < 3 ? MEDAL[i] : i + 1}</span>
                       <div className="rk-who">
                         {e.players.map((p) => (
-                          <span key={p.id} className="rk-player"><Avatar name={p.name} src={avatarOf(p.id)} size={22} />{p.name}</span>
+                          <button key={p.id} type="button" className="rk-player" title={`Ver el perfil de ${p.name}`} onClick={() => onOpenProfile(p)}><Avatar name={p.name} src={avatarOf(p.id)} size={26} />{p.name}</button>
                         ))}
                       </div>
                       <span className="rk-time">{fmtRank(e.t)}</span>
                       <div className="rk-meta">
                         <span className="rk-size">{e.size}×{e.size}</span>
-                        <code className="rk-seed" title={e.seed}>{e.seed}</code>
+                        <SeedChip seed={e.seed} />
                       </div>
                       <div className="rk-actions">
-                        <button type="button" className="link" onClick={() => copy(e.seed, i)}>{copied === i ? '¡Copiada!' : 'Copiar semilla'}</button>
                         <button type="button" className="btn ghost rk-try" onClick={() => (mode === 'solo' ? onPlaySolo(e.seed) : onPlayCoop(e.seed))}>
                           {mode === 'solo' ? 'Probar' : 'Intentar en sala'}
                         </button>

@@ -42,3 +42,33 @@ export const isCoopPlayers = (n: unknown): n is (typeof COOP_RANK_PLAYERS)[numbe
 /** Clave del tablero: "solo:10" o "coop:2:10" */
 export const boardKey = (kind: RankKind, size: number, players = 1): string =>
   kind === 'solo' ? `solo:${size}` : `coop:${players}:${size}`
+
+// ---------- Perfiles ----------
+
+/** Elo con el que arranca todo el mundo. Todavía no se mueve: hace falta un modo de duelos (1 vs 1) para calcularlo. */
+export const ELO_START = 1000
+
+/** El mejor tiempo de un jugador en un tablero (modo + tamaño [+ cantidad de jugadores]) */
+export interface ProfileBest {
+  kind: RankKind
+  size: number
+  /** 1 en solitario; 2 a 4 en cooperativo */
+  players: number
+  t: number
+  seed: string
+  at: number
+}
+
+/** Lo que se muestra en el perfil de un jugador. Todo sale de partidas verificadas por el servidor. */
+export interface RankProfile {
+  id: string
+  /** Último nombre con el que jugó una partida rankeada (null si nunca jugó una) */
+  name: string | null
+  /** Nonogramas rankeados resueltos: en solitario y en cooperativo */
+  solved: { solo: number; coop: number }
+  best: ProfileBest[]
+  elo: { value: number; games: number }
+}
+
+/** Id de jugador válido para pedir un perfil (el de la sesión: Discord u otro) */
+export const isProfileId = (s: unknown): s is string => typeof s === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(s)
